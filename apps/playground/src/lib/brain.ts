@@ -1,5 +1,5 @@
 /**
- * The playground's local brain: SmolLM2 135M through Transformers.js.
+ * The playground's local brain: SmolLM2 360M through Transformers.js.
  *
  * It is the only assistant. The model interprets ambiguous speech ("renaim to-tal
  * too sum"), reviews the file, and names the next step. The deterministic surgical
@@ -13,8 +13,8 @@
 
 import type { AssistantContext, AssistantHandler } from "@lyra/voice";
 
-/** About 110–130 MB quantised. The instruct sibling of the 360M model, 2.7× smaller. */
-export const DEFAULT_BRAIN_MODEL = "HuggingFaceTB/SmolLM2-135M-Instruct";
+/** About 260–275 MB quantised. Still under the 500 MB cap, and much better at instruction following. */
+export const DEFAULT_BRAIN_MODEL = "HuggingFaceTB/SmolLM2-360M-Instruct";
 
 /** Pinned: a CDN release should never change under a shipped app. */
 const TRANSFORMERS_VERSION = "3.7.6";
@@ -33,7 +33,7 @@ export interface BrainMessage {
   content: string;
 }
 
-/** Bound the prompt: short context is both faster and easier for a 135M model. */
+/** Bound the prompt: short context is both faster and easier for a small model. */
 const MAX_CODE_CHARS = 1_200;
 const MAX_HISTORY_TURNS = 4;
 
@@ -80,45 +80,24 @@ export function cleanBrainReply(text: string): string {
     .replace(/^(?:assistant|lyra)\s*[:：]\s*/i, "");
 }
 
-/** A small window around the caret: enough context to repair a line, not the file. */
-export function nearbyCode(code: string, line: number, radius = 12): string {
-  const lines = code.split("\n");
-  if (!lines.length) return "";
-  const safeLine = Math.max(1, Math.min(lines.length, Math.round(line)));
-  const start = Math.max(0, safeLine - 1 - radius);
-  const end = Math.min(lines.length, safeLine + radius);
-  return lines
-    .slice(start, end)
-    .map((text, index) => `${start + index + 1}| ${text}`)
-    .join("\n");
-}
-
 /**
  * Speech-to-text is the weak link, not the intent. Give the model the words it
- * heard and a little surrounding code, and ask for the corrected code or edit.
- * Examples are deliberate: a 135M model learns the output shape from them.
+ * heard, ask for the corrected command, and keep the output shape explicit.
+ * The 360M model follows the short example far better than a long code window.
  */
-export function repairMessages(transcript: string, code: string, line: number): BrainMessage[] {
-  const nearby = nearbyCode(code, line);
+export function repairMessages(transcript: string): BrainMessage[] {
   return [
     {
       role: "system",
       content: [
-        "You fix speech-to-text mistakes for a JavaScript editor.",
-        "Return only the corrected code or editor instruction, with no explanation.",
-        "Fix coding words by sound: con -> const; faction -> function; council -> console;",
-        "lawg -> log; prentices -> parentheses; equals -> =; semicolon -> ;.",
-        "Heard: replace line five with let total equals one hundred semicolon",
-        "Corrected: replace line 5 with let total = 100;",
-        "Heard: renaim to-tal too sum",
-        "Corrected: rename total to sum",
-        "Heard: make a function that adds two numbers",
-        "Corrected: function add(a, b) { return a + b; }",
-      ].join("\n"),
+        "You fix misheard coding words in spoken JavaScript commands.",
+        "Reply only with the corrected command, never an explanation.",
+        "Example: “renaim total too sum” becomes “rename total to sum”.",
+      ].join(" "),
     },
     {
       role: "user",
-      content: `Near line ${line}:\n${nearby || "(empty file)"}\n\nHeard: “${transcript}”\nCorrected:`,
+      content: `Spoken command: ${transcript}`,
     },
   ];
 }
@@ -136,17 +115,18 @@ export function cleanSpeechRepair(text: string): string {
   while (previous !== cleaned) {
     previous = cleaned;
     cleaned = cleaned
-      .replace(/^[\s\S]*?\bcorrected(?:\s+(?:code|instruction|line))?\s*[:：]\s*/i, "")
+      .replace(/^[\s\S]*?\bcorrected(?:\s+(?:code|command|instruction|line))?\s*[:：]\s*/i, "")
       .trim();
   }
   cleaned = cleaned.replace(/^```[^\n]*\n?/i, "").replace(/\n?```\s*$/i, "");
   cleaned = cleaned.replace(/^(?:sure|okay|ok|here(?:'s| is)[^\n:]*)[,:]\s*/i, "");
   cleaned = cleaned.split(/\n\s*(?:user|human|assistant|lyra)\s*[:：]/i)[0]!.trim();
-
-  const quote = cleaned[0];
-  if ((quote === '"' || quote === "'") && cleaned.endsWith(quote)) {
-    cleaned = cleaned.slice(1, -1).trim();
-  }
+  cleaned = cleaned
+    .replace(/^[“”‘’"']+|[“”‘’"']+$/g, "")
+    .replace(/[.。]\s*$/, "")
+    // The model sometimes repairs “too” as “and to”; both mean the same edit.
+    .replace(/\b(rename|replace|change)\s+([A-Za-z_$][\w$]*)\s+and\s+(to|with)\s+/gi, "$1 $2 $3 ")
+    .trim();
   return cleaned.slice(0, 600).trim();
 }
 
@@ -184,16 +164,16 @@ export interface BrainEngine {
 }
 
 export interface SpeechRepairer {
-  /** Correct a spoken edit against the nearby code; falls back to the input. */
+  /** Correct a spoken edit; falls back to the input. */
   repair(transcript: string, code: string, line: number, signal?: AbortSignal): Promise<string>;
 }
 
 /** Deterministic decoding: a repair should not get creative with identifiers. */
 export function createSpeechRepairer(engine: BrainEngine): SpeechRepairer {
   return {
-    async repair(transcript, code, line, signal) {
+    async repair(transcript, _code, _line, signal) {
       let output = "";
-      for await (const chunk of engine.stream(repairMessages(transcript, code, line), signal, {
+      for await (const chunk of engine.stream(repairMessages(transcript), signal, {
         maxNewTokens: 72,
         doSample: false,
         temperature: 0,
@@ -273,7 +253,7 @@ async function loadFromCdn(
         announced = true;
         onStatus({
           state: "loading",
-          message: `Downloading the local model (~${target === "webgpu" ? "110" : "130"} MB) — first run only…`,
+          message: `Downloading the local model (~${target === "webgpu" ? "260" : "275"} MB) — first run only…`,
         });
       },
     });
@@ -292,7 +272,7 @@ async function loadFromCdn(
 }
 
 export interface SuperlightBrainOptions {
-  /** Hugging Face model id. Default `HuggingFaceTB/SmolLM2-135M-Instruct`. */
+  /** Hugging Face model id. Default `HuggingFaceTB/SmolLM2-360M-Instruct`. */
   model?: string;
   /** Injectable loader — return a text-generation pipeline from your own bundle. */
   load?: BrainLoader;

@@ -1,7 +1,7 @@
 /**
  * The scripted safety net.
  *
- * The local 135M model in `brain.ts` is the assistant. This responder runs only
+ * The local 360M model in `brain.ts` is the assistant. This responder runs only
  * when that model cannot load, so a failed download still leaves the voice with
  * a useful, honest answer instead of failing the turn.
  */
@@ -91,7 +91,7 @@ function explain(code: string): string {
 
 function capabilities(): string {
   return [
-    "I'm the playground's scripted fallback; the local 135M model is the real assistant.",
+    "I'm the playground's scripted fallback; the local 360M model is the real assistant.",
     "",
     "You can drive the editor by voice: “go to line 9”, “insert const total = 0”, “comment this line”, “duplicate line”, “undo”, “run the code”, “read the code”, “explain this”.",
     "",

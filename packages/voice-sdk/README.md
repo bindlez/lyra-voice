@@ -429,9 +429,9 @@ barge-in keep that from looping; headphones remove the problem entirely. The Rea
 The SDK ships no language model of its own. `assistant` is the seam: a hosted API, your
 own backend, or a local model (the demo runs one on-device) all plug in here.
 
-The demo's assistant is a local SmolLM2 135M through Transformers.js — the same runtime
+The demo's assistant is a local SmolLM2 360M through Transformers.js — the same runtime
 Whisper already uses — so the answer is still local, still keyless, and costs one
-~130 MB download. The model also repairs misheard voice edits and answers “what's next”.
+~275 MB download. The model also repairs misheard voice edits and answers “what's next”.
 A scripted responder (`apps/playground/src/lib/assistant.ts`) is only the fallback when
 the model cannot load.
 

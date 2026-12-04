@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   VoiceDock,
   VoiceProvider,
@@ -13,6 +13,7 @@ import { PatchReview } from "./components/PatchReview";
 import { DraftHistory } from "./components/DraftHistory";
 import { VoiceLog } from "./components/VoiceLog";
 import { diffCode } from "./lib/surgical";
+import { installTestBridge } from "./lib/testBridge";
 import { usePlayground, type Playground } from "./lib/usePlayground";
 
 export default function App() {
@@ -28,6 +29,13 @@ export default function App() {
 function PlaygroundView({ playground }: { playground: Playground }) {
   const voice = useVoice();
   const status = useVoiceStatus();
+  const playgroundRef = useRef(playground);
+  playgroundRef.current = playground;
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return installTestBridge(() => playgroundRef.current);
+  }, []);
 
   useEffect(() => {
     playground.voiceRef.current = voice.voice;
@@ -51,7 +59,9 @@ function PlaygroundView({ playground }: { playground: Playground }) {
   }, [voice]);
 
   useVoiceEvent("turn", (event) => playground.addTurn(event.result));
-  useVoiceEvent("dictation", (event) => playground.insertDictation(event.text, event.source));
+  useVoiceEvent("dictation", (event) => {
+    void playground.insertDictation(event.text, event.source);
+  });
   useVoiceEvent("wake", (event) => playground.addWake(event.phrase));
 
   const lineCount = playground.code.split("\n").length;
@@ -98,7 +108,7 @@ function PlaygroundView({ playground }: { playground: Playground }) {
           aria-live="polite"
           title={
             playground.brainStatus.message ??
-            "SmolLM2 135M runs on this device. It loads on first use — no key, no server."
+            "SmolLM2 360M runs on this device. It loads on first use — no key, no server."
           }
         >
           <span className="brain-pill__dot" aria-hidden="true" />
@@ -106,7 +116,7 @@ function PlaygroundView({ playground }: { playground: Playground }) {
             ? "AI loading…"
             : playground.brainStatus.state === "error"
               ? "AI retry"
-              : "AI 135M"}
+              : "AI 360M"}
         </div>
         <div className="state-pill" data-state={voice.state}>
           <span className="state-pill__dot" aria-hidden="true" />
@@ -268,7 +278,7 @@ function PlaygroundView({ playground }: { playground: Playground }) {
           say <kbd className="kbd">keep</kbd> or <kbd className="kbd">discard</kbd> for a draft
         </span>
         <span className="footer__note">
-          Speech and the 135M model run on-device; the model is ~130 MB and downloads once. Chrome or Edge
+          Speech and the 360M model run on-device; the model is ~275 MB and downloads once. Chrome or Edge
           gives it the GPU.
         </span>
       </footer>

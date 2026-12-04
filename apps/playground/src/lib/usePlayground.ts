@@ -31,11 +31,10 @@ import {
   describeDiff,
   diffCode,
   insertDictatedText,
-  looksLikeCodeLine,
   parseSurgicalInstruction,
   type SurgicalPlan,
-  type SurgicalResult,
 } from "./surgical";
+import { shouldRepairDictation, type DictationSource } from "./repairGate";
 import {
   DRAFT_OUTCOME_LABEL,
   addDraftHistory,
@@ -103,7 +102,7 @@ export interface Playground {
   onEditorReady(bridge: TextEditorBridge): void;
   run(): Promise<void>;
   clearOutput(): void;
-  insertDictation(text: string, source?: "voice" | "typed"): void;
+  insertDictation(text: string, source?: DictationSource): Promise<void>;
   guide(): void;
   addTurn(result: TurnResult): void;
   addWake(phrase: string): void;
@@ -122,22 +121,6 @@ function clockTime(): string {
 
 function shortSpeech(text: string): string {
   return text.length > 54 ? `${text.slice(0, 51).trimEnd()}…` : text;
-}
-
-/**
- * Only ambiguous speech pays the model cost. A clear surgical edit is exact
- * already, and plain code with punctuation should stay literal. An impossible
- * edit (a missing line, an unknown identifier) is also not a hearing problem.
- */
-function shouldRepairSpeech(text: string, plan: SurgicalResult | null): boolean {
-  if (plan) {
-    return (
-      "error" in plan &&
-      !/(?:doesn't exist|ends before|Nothing in|What should|I couldn't find)/i.test(plan.error)
-    );
-  }
-  if (looksLikeCodeLine(text) || /[=;{}()\[\]]/.test(text)) return false;
-  return text.trim().split(/\s+/).length >= 2;
 }
 
 export function usePlayground(): Playground {
@@ -578,14 +561,14 @@ export function usePlayground(): Playground {
   }, []);
 
   const insertDictation = useCallback(
-    (text: string, source: "voice" | "typed" = "voice") => {
+    async (text: string, source: DictationSource = "voice"): Promise<void> => {
       const bridge = bridgeRef.current;
       if (!bridge || !text.trim()) return;
       const value = bridge.getText();
       const selection = bridge.getSelection();
       const plan = parseSurgicalInstruction(text, value, selection);
 
-      if (source !== "voice" || !shouldRepairSpeech(text, plan)) {
+      if (!shouldRepairDictation(source, text, plan)) {
         if (plan && "error" in plan) {
           // The typed fallback has no ears; make the reason visible as well as spoken.
           flash(plan.error, "error");
@@ -610,54 +593,52 @@ export function usePlayground(): Playground {
       const turn = ++repairTurn.current;
       flash("AI is correcting that…", "ai");
 
-      void (async () => {
-        let heard = text;
-        let repaired = false;
-        try {
-          heard = await repairer.repair(
-            text,
-            value,
-            lineNumberAt(value, selection.start),
-            controller.signal,
-          );
-          repaired = true;
-        } catch {
-          // A dead model is not a dead editor: fall back to the same local
-          // parsing and literal insertion as before.
-        }
-        if (controller.signal.aborted || turn !== repairTurn.current) return;
+      let heard = text;
+      let repaired = false;
+      try {
+        heard = await repairer.repair(
+          text,
+          value,
+          lineNumberAt(value, selection.start),
+          controller.signal,
+        );
+        repaired = true;
+      } catch {
+        // A dead model is not a dead editor: fall back to the same local
+        // parsing and literal insertion as before.
+      }
+      if (controller.signal.aborted || turn !== repairTurn.current) return;
 
-        const live = bridgeRef.current;
-        if (!live) return;
-        if (live.getText() !== value) {
-          flash("The file changed; say that again.", "error");
-          return;
-        }
-        const caret = live.getSelection();
-        if (caret.start !== selection.start || caret.end !== selection.end) {
-          flash("The caret moved; say that again.", "error");
-          return;
-        }
+      const live = bridgeRef.current;
+      if (!live) return;
+      if (live.getText() !== value) {
+        flash("The file changed; say that again.", "error");
+        return;
+      }
+      const caret = live.getSelection();
+      if (caret.start !== selection.start || caret.end !== selection.end) {
+        flash("The caret moved; say that again.", "error");
+        return;
+      }
 
-        const nextPlan = parseSurgicalInstruction(heard, value, selection);
-        if (nextPlan && "error" in nextPlan) {
-          flash(nextPlan.error, "error");
-          void voiceRef.current?.speak(nextPlan.error);
-          return;
-        }
-        if (nextPlan) {
-          applySurgicalPlan(nextPlan, live);
-          if (repaired && heard !== text) flash(`AI heard “${shortSpeech(heard)}”`, "ai");
-          return;
-        }
-
-        const inserted = insertDictatedText(value, selection, heard);
-        beginDraft("Dictated at cursor");
-        live.replaceRange(selection.start, selection.end, inserted);
-        live.setSelection(selection.start + inserted.length);
-        live.focus?.();
+      const nextPlan = parseSurgicalInstruction(heard, value, selection);
+      if (nextPlan && "error" in nextPlan) {
+        flash(nextPlan.error, "error");
+        void voiceRef.current?.speak(nextPlan.error);
+        return;
+      }
+      if (nextPlan) {
+        applySurgicalPlan(nextPlan, live);
         if (repaired && heard !== text) flash(`AI heard “${shortSpeech(heard)}”`, "ai");
-      })();
+        return;
+      }
+
+      const inserted = insertDictatedText(value, selection, heard);
+      beginDraft("Dictated at cursor");
+      live.replaceRange(selection.start, selection.end, inserted);
+      live.setSelection(selection.start + inserted.length);
+      live.focus?.();
+      if (repaired && heard !== text) flash(`AI heard “${shortSpeech(heard)}”`, "ai");
     },
     [applySurgicalPlan, beginDraft, flash, repairer],
   );

@@ -10,7 +10,8 @@
     "dev": "bun run --cwd apps/playground dev",
     "build": "bun run --cwd packages/voice-sdk build && bun run --cwd apps/playground build",
     "typecheck": "bun run --cwd packages/voice-sdk typecheck && bun run --cwd apps/playground typecheck",
-    "test": "bun run --cwd packages/voice-sdk test && bun run --cwd apps/playground test"
+    "test": "bun run --cwd packages/voice-sdk test && bun run --cwd apps/playground test",
+    "test:e2e": "bun run --cwd apps/playground test:e2e"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

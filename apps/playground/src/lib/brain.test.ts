@@ -126,13 +126,12 @@ describe("brain reply cleaning", () => {
 });
 
 describe("speech repair", () => {
-  it("puts the nearby code and the heard words in front of the model", () => {
-    const messages = repairMessages("renaim to-tal too sum", "const total = 0;\nreturn total;", 2);
+  it("asks the model for the corrected command without the file", () => {
+    const messages = repairMessages("renaim to-tal too sum");
 
-    expect(messages[0]!.content).toContain("con -> const");
     expect(messages[0]!.content).toContain("rename total to sum");
-    expect(messages.at(-1)!.content).toContain("2| return total;");
-    expect(messages.at(-1)!.content).toContain("Heard: “renaim to-tal too sum”");
+    expect(messages.at(-1)!.content).toBe("Spoken command: renaim to-tal too sum");
+    expect(messages.map((message) => message.content).join("\n")).not.toContain("return total;");
   });
 
   it("strips labels, fences and a continued dialogue", () => {
@@ -145,6 +144,7 @@ describe("speech repair", () => {
     expect(cleanSpeechRepair("Corrected: rename total to sum\nUser: thanks")).toBe(
       "rename total to sum",
     );
+    expect(cleanSpeechRepair("“rename total and to sum.”")).toBe("rename total to sum");
   });
 
   it("uses deterministic decoding for a correction", async () => {

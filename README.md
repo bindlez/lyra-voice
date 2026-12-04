@@ -67,7 +67,7 @@ Try:
 - **"run the code"** → executes in a sandboxed iframe and prints to the console.
 - **"go to line 9"**, **"comment this line"**, **"duplicate line"**, **"undo"**.
 - **"insert const answer equals forty two"** → inserts `const answer = 42;`.
-- **"explain this"** → the local 135M model answers in its own words, then names one concrete next edit.
+- **"explain this"** → the local 360M model answers in its own words, then names one concrete next edit.
 - **"what's next"** → the same model reads the file and speaks the single most useful next code change.
 - **"make a function that adds two numbers"** → the model turns the intent into code; the draft shows it before you keep it.
 - **Check the mic** → the Microphone panel shows permission, input, live level and engine state; **Test mic** listens to the real input and reports “Heard you” (with a peak) or exactly what to fix; with several inputs, pick one in the panel.
@@ -115,14 +115,14 @@ Whisper base (~90 MB, the default), or the browser's own (no download). The choi
 remembered, and it takes effect immediately — even with the microphone open. The
 playground deliberately does not offer Whisper small, whose download passes 500 MB.
 
-The assistant is a local **SmolLM2 135M** model (through Transformers.js, the same
-runtime as Whisper). It downloads once (~130 MB) on the first question, ambiguous voice
+The assistant is a local **SmolLM2 360M** model (through Transformers.js, the same
+runtime as Whisper). It downloads once (~275 MB) on the first question, ambiguous voice
 edit or “what's next”, then runs on-device with no key. It interprets misheard coding
 words into code before the surgical parser executes the edit, answers questions, and
 names the next step. The parser still applies exact offsets — the model never has to be
 trusted with them. If the model can't load, a scripted responder keeps voice working.
-It is a 135M model: fine for short reviews and corrections, fallible on arithmetic and
-details. No built-in download is over 130 MB.
+It is a 360M model: fine for short reviews and corrections, fallible on arithmetic and
+details. No built-in download is over 500 MB.
 
 > The demo transcribes on-device with Whisper, so it works in Firefox too. The first press
 > downloads the model once (tens of MB); if it can't be fetched, switch the **Engine** to
@@ -248,6 +248,7 @@ docs/recipes.md           real provider wiring, custom UIs, editor bridges
 bun install
 bun run dev          # the playground
 bun run test         # SDK + playground tests
+bun run test:e2e     # real-model browser test (system Edge on Windows)
 bun run typecheck    # both packages
 bun run build        # SDK dist + playground build
 ```

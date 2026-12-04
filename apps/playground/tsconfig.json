@@ -19,5 +19,5 @@
       "@lyra/voice/react": ["../../packages/voice-sdk/src/react/index.ts"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "e2e", "playwright.config.ts", "vite.config.ts"]
 }
