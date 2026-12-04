@@ -1,0 +1,19 @@
+{
+  "name": "lyra-voice-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd apps/playground dev",
+    "build": "bun run --cwd packages/voice-sdk build && bun run --cwd apps/playground build",
+    "typecheck": "bun run --cwd packages/voice-sdk typecheck && bun run --cwd apps/playground typecheck",
+    "test": "bun run --cwd packages/voice-sdk test && bun run --cwd apps/playground test"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  }
+}

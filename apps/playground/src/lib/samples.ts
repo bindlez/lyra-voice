@@ -1,0 +1,15 @@
+export const STARTER = [
+  "// Press Run — or hold the orb and talk.",
+  "// Try: \"replace line five with let total = 100;\" then say \"keep\".",
+  "",
+  "function summarize(items) {",
+  "  let total = 0;",
+  "  for (const item of items) {",
+  "    total += item;",
+  "  }",
+  "  return total / items.length;",
+  "}",
+  "",
+  "const scores = [12, 8, 19, 4];",
+  "console.log(\"Average:\", summarize(scores));",
+].join("\n");
