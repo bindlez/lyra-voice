@@ -1,6 +1,7 @@
 export const STARTER = [
   "// Press Run — or hold the orb and talk.",
   "// Try: \"replace line five with let total = 100;\" then say \"keep\".",
+  "// Or: \"build a function that adds two numbers\" — it runs before you keep it.",
   "",
   "function summarize(items) {",
   "  let total = 0;",

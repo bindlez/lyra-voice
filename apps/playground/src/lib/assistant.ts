@@ -6,7 +6,8 @@
  * a useful, honest answer instead of failing the turn.
  */
 
-import type { AssistantHandler } from "@lyra/voice";
+import { parseNumberWords, type AssistantHandler } from "@lyra/voice";
+import { explainRunError, type RunSnapshot } from "./runInsight";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -33,7 +34,7 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-function explain(code: string): string {
+function explain(code: string, subject = "this file"): string {
   const trimmed = code.trim();
   if (!trimmed) {
     return "The editor is empty. Write a few lines — or say “insert a function that adds two numbers”, then ask me again.";
@@ -47,7 +48,9 @@ function explain(code: string): string {
   const tries = (code.match(/\btry\b/g) ?? []).length;
   const logs = (code.match(/console\.(log|warn|error|info)/g) ?? []).length;
 
-  const parts: string[] = [`Here's a read of this file — ${lines} line${lines === 1 ? "" : "s"}.`];
+  const parts: string[] = [
+    `Here's a read of ${subject} — ${lines} line${lines === 1 ? "" : "s"}.`,
+  ];
 
   if (functions.length) {
     const described = functions.map(({ name, params }) => {
@@ -99,8 +102,50 @@ function capabilities(): string {
   ].join("\n");
 }
 
-export function buildReply(transcript: string, code: string): string {
+export function buildReply(
+  transcript: string,
+  code: string,
+  data: Record<string, unknown> = {},
+): string {
   const text = transcript.toLowerCase();
+  const run = data.lastRun as RunSnapshot | undefined;
+  // “Why is the sky blue?” is not a question about the run, even though the
+  // run failed and the sentence starts with “why”.
+  const failureQuestion =
+    /\bwhy\s+(?:did|does|is)\s+(?:it|that|this|the\s+(?:code|run|program))\s+(?:fail|failing|error)\b/.test(
+      text,
+    ) ||
+    /\b(?:what\s+went\s+wrong|what\s+was\s+the\s+error|what(?:'s|\s+is)\s+the\s+(?:error|problem)|why\s+did\s+that\s+happen)\b/.test(
+      text,
+    );
+  if (run && !run.ok && run.error && failureQuestion) {
+    return explainRunError(run.error);
+  }
+
+  const selection = typeof data.selection === "string" ? data.selection.trim() : "";
+  if (
+    selection &&
+    /(explain|review|what does|what is|walk me through|look at|fix|improve)/.test(text)
+  ) {
+    return explain(selection, "the selected code");
+  }
+
+  const askedLine = /\bline\s+([A-Za-z0-9-]+)\b/i.exec(transcript)?.[1];
+  const line = askedLine ? parseNumberWords(askedLine) : null;
+  if (line && /(what|explain|mean|does|do|tell)/.test(text)) {
+    const lineText = (code.split("\n")[line - 1] ?? "").trim();
+    if (lineText) {
+      const shown = lineText.length > 140 ? `${lineText.slice(0, 137).trimEnd()}…` : lineText;
+      return `Line ${line} is \`${shown}\`. Ask me to change it, or say “what's next” for one concrete edit.`;
+    }
+  }
+
+  if (/(what did you (?:just )?build|what did you make)/.test(text)) {
+    const built = typeof data.lastBuild === "string" ? data.lastBuild.trim() : "";
+    if (built) {
+      return `The last build was “${built}”. Say “make it …” to revise it, or “fix it” if its run failed.`;
+    }
+  }
 
   if (/(what can|what do|help|commands|how do i).*(say|do|use|command)/.test(text) || /^help$/.test(text.trim())) {
     return capabilities();
@@ -128,7 +173,7 @@ export function buildReply(transcript: string, code: string): string {
 export const demoAssistant: AssistantHandler = async function* (context) {
   await sleep(240);
   const code = typeof context.data.code === "string" ? context.data.code : "";
-  const reply = buildReply(context.transcript, code);
+  const reply = buildReply(context.transcript, code, context.data);
   const tokens = reply.match(/\S+\s*/g) ?? [];
 
   for (const token of tokens) {

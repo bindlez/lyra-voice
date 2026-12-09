@@ -1,13 +1,14 @@
 # Recipes
 
 Practical wiring for the things the browser can't do well: deterministic speech-to-text,
-provider voices, custom editors and headless UIs.
+provider voices, custom editors, headless UIs and a reviewed voice coder.
 
 - [Whisper (or any batch model) with push-to-talk](#whisper-or-any-batch-model-with-push-to-talk)
 - [Streaming speech-to-text](#streaming-speech-to-text)
 - [Provider voices (ElevenLabs, OpenAI)](#provider-voices-elevenlabs-openai)
 - [A headless UI](#a-headless-ui)
 - [A custom editor bridge](#a-custom-editor-bridge)
+- [A voice coder in your app](#a-voice-coder-in-your-app)
 - [Writing commands people can actually say](#writing-commands-people-can-actually-say)
 - [Accessible voice UX](#accessible-voice-ux)
 - [Multiple languages](#multiple-languages)
@@ -264,6 +265,98 @@ export function monacoBridge(editor: monaco.editor.IStandaloneCodeEditor): TextE
 
 Then `createEditorCommands(() => monacoBridge(editor))`. The lazy target matters: the
 bridge should not be built before the editor exists.
+
+## A voice coder in your app
+
+`createVoiceCoder` is the flow behind the playground's build command, packaged for a
+host: write code for a spoken request, stage it as a review, run it once, and make one
+repair if the run throws. The controller owns the order and the safety rules. Your app
+owns the model, the editor, the review UI and the runner — `editor`, `review`,
+`runner` and `statusCard` in the example are stand-ins for those pieces.
+
+```ts
+import { createVoiceCoder, type CodeWriter } from "@lyra/voice";
+
+const writer: CodeWriter = {
+  async write(file, request, signal, context) {
+    const raw = await myModel(request, { file, context, signal });
+    const code = extractAndValidate(raw); // must parse before you return it
+    return code
+      ? { ok: true, code, attempts: 1 }
+      : { ok: false, code: "", attempts: 1, reason: "no usable code" };
+  },
+  // Optional: one attempt at fixing code that ran and threw.
+  async repair(file, code, error, signal) {
+    return myModel(`Fix this error: ${error}`, { file, code, signal });
+  },
+};
+
+const coder = createVoiceCoder({
+  writer,
+  ports: {
+    getFile: () => editor.getText(),
+    beginReview: (note) => review.begin(note),   // return false to refuse
+    replaceFile: (next) => editor.replaceAll(next),
+    getReview: () => review.current,             // { before } | null
+    run: (code) => runner.run(code),             // { error?: string }
+  },
+  // The host decides when a request refers back to the last build. Include
+  // `previous` only while that code is still in the file.
+  context: (request) =>
+    isFollowUp(request) ? { previous: lastBuild, lastRun: lastRunResult } : { lastRun: lastRunResult },
+  merge: (file, code, context) => mergeCode(file, code, context),
+  synthesize: (request, context) => myRecipes(request, context), // code, or null
+  label: (request) => `Draft: ${request}`,
+  onState: (state) => statusCard.render(state),
+});
+
+coder.subscribe((state) => console.log(state.phase, state.message));
+await coder.build("a function that adds two numbers");
+// coder.cancel() stops a write or repair; coder.state() reads the latest state.
+```
+
+The ports are the whole integration surface:
+
+| Port | Contract |
+| --- | --- |
+| `getFile()` | The live file text. It is snapshotted before writing; if it changes before the edit lands, the build fails without editing. |
+| `beginReview(note)` | Snapshot the file and open the review card. Return `false` when a review is already open; the build then refuses to overwrite it. The return value is otherwise ignored. |
+| `replaceFile(next)` | Replace the whole file with the merged text. The controller already applied `merge`. |
+| `getReview()` | The open review, or `null` once it was kept or discarded. It must expose `before`, the pre-edit snapshot. |
+| `run(code)` | Run once and resolve with `{ error }` for the first runtime failure, or `{}` when it ran. Throwing is treated as a failure too. |
+
+`CodeWriter.write(file, request, signal, context?)` returns
+`{ ok, code, attempts, reason? }`; return `ok: false` with a reason when the model gave
+you nothing usable. The optional `repair(file, code, error, signal)` gets one attempt and
+must return corrected code or `null`. `BuildContext` can carry the previous build
+(`{ request, code }`), the last run, the editor selection and the cursor line. The
+controller passes it to `synthesize`, `write` and `merge`, and sets `BuildState.followUp`
+when `previous` is present. `merge` runs before `beginReview`; it must be pure, because
+a review that refuses discards the merged text and leaves the file untouched. The
+controller does not extract or syntax-check model output — that belongs in the writer,
+which is how the playground keeps its guarantees.
+
+`BuildState` has a `phase`, the original `request`, a human-readable `message`, an
+optional `error`, a `failure` kind (`write`, `run`, `review` or `file`) when it failed,
+and `followUp` when the host supplied the previous build. Offer **Fix it** only for a
+`run` failure; a build that stopped before running has no run error to repair. The phases
+are `idle`, `writing`, `running`, `repairing`, `done`, `failed` and `cancelled`; render
+them as a small persistent card, with **Stop** while `writing`/`running`/`repairing` and
+**Dismiss** after. `subscribe(listener)` calls the listener immediately with the current
+state and returns an unsubscribe function.
+
+A few rules are enforced so a host cannot accidentally lose work: an open review is
+never overwritten, a file that moved during a write is left alone, and a repair is
+dropped if the review was kept or discarded (or the file moved) while it ran. A
+cancelled write is not retried — the user starts a new build. `done` means the file ran;
+**Keep**/**Discard** is still the host's review UI. The playground's
+`apps/playground/src/lib/usePlayground.ts` is the reference wiring and
+`apps/playground/src/components/BuildStatus.tsx` is a small reference status card; its
+45 recipes and follow-up transforms live in `apps/playground/src/lib/coder.ts` and are
+app-local, not exported by the SDK. The playground commits build memory on **Keep**,
+follows an edited declaration when it can identify it, and clears memory when it cannot;
+a failed build is a frozen record. Fix it refuses after a discard or an edited keep, but
+keeping the failed code unchanged still leaves it available.
 
 ## Writing commands people can actually say
 

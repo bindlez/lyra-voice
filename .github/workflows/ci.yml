@@ -1,0 +1,54 @@
+name: CI
+
+# Playwright E2E stays local and manual on purpose: it needs on-device Whisper and
+# SmolLM2 downloads, system Edge/Chrome, and a long timeout, so it is not a fit for
+# a hosted runner. Run `bun run test:e2e` yourself before a release.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          # setup-bun caches only the Bun executable, so packages need their own step.
+          bun-version: 1.4.2
+
+      - name: Cache Bun's install cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # One gate, the same one a release uses: typecheck, unit tests, build,
+      # static smoke and the packed consumer. Keep this list out of CI.
+      - name: Release gate
+        run: bun run release:check

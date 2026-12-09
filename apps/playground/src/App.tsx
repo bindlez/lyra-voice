@@ -10,9 +10,17 @@ import { CodeEditor } from "./editor/CodeEditor";
 import { ConsolePanel } from "./components/ConsolePanel";
 import { MicPanel } from "./components/MicPanel";
 import { PatchReview } from "./components/PatchReview";
+import { BuildStatus } from "./components/BuildStatus";
+import { ClarifyCard } from "./components/ClarifyCard";
+import { CommandPalette } from "./components/CommandPalette";
+import { Diagnostics } from "./components/Diagnostics";
+import { Hints } from "./components/Hints";
+import { Toolbox } from "./components/Toolbox";
+import { WalkthroughCard } from "./components/WalkthroughCard";
 import { DraftHistory } from "./components/DraftHistory";
 import { VoiceLog } from "./components/VoiceLog";
-import { diffCode } from "./lib/surgical";
+import { WorkflowBar } from "./components/WorkflowBar";
+import { diffCode, reviewHunks } from "./lib/surgical";
 import { installTestBridge } from "./lib/testBridge";
 import { usePlayground, type Playground } from "./lib/usePlayground";
 
@@ -72,6 +80,22 @@ function PlaygroundView({ playground }: { playground: Playground }) {
     () => (draft ? diffCode(draft.before, playground.code) : null),
     [draft, playground.code],
   );
+  const draftHunks = useMemo(
+    () => (draft ? reviewHunks(draft.before, playground.code) : []),
+    [draft, playground.code],
+  );
+
+  // The review card is the only owner of keep/discard; the workflow strip just
+  // takes you there, so an unchecked hunk can never be committed behind it.
+  const reviewDraft = () => {
+    const review = document.getElementById("draft-review");
+    if (!review) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    review.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    requestAnimationFrame(() =>
+      review.querySelector<HTMLElement>(".patch__keep")?.focus({ preventScroll: true }),
+    );
+  };
 
   return (
     <div className="app">
@@ -130,14 +154,31 @@ function PlaygroundView({ playground }: { playground: Playground }) {
         </div>
         <button
           type="button"
-          className="run-button"
-          onClick={() => void playground.run()}
-          disabled={playground.running}
+          className="commands-button"
+          onClick={playground.openCommands}
+          title="Search every command and spoken example (Ctrl K)"
         >
-          {playground.running ? "Running…" : "Run code"}
-          <kbd className="kbd">Ctrl ↵</kbd>
+          <svg className="commands-button__glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m16.2 16.2 4 4" />
+          </svg>
+          <span>Commands</span>
+          <kbd className="kbd">Ctrl K</kbd>
         </button>
       </header>
+
+      <WorkflowBar
+        draft={draft}
+        build={playground.buildState}
+        running={playground.running}
+        onBuild={(request) => void playground.build(request)}
+        onOpenCommands={playground.openCommands}
+        onRun={() => void playground.run()}
+        onReview={reviewDraft}
+        onStop={playground.cancelBuild}
+        onFix={() => playground.fixFailure()}
+        onWhy={playground.explainFailure}
+      />
 
       {voice.supported ? null : (
         <div className="notice" role="status">
@@ -147,102 +188,151 @@ function PlaygroundView({ playground }: { playground: Playground }) {
       )}
 
       <main className="layout">
-        <section
-          className="panel panel--editor"
-          aria-label="Code editor"
-          data-draft={draft ? "true" : undefined}
-        >
-          <header className="panel__head">
-            <span className="dots" aria-hidden="true">
-              <span className="dot dot--red" />
-              <span className="dot dot--amber" />
-              <span className="dot dot--green" />
-            </span>
-            <span className="tab">playground.js</span>
-            <span className="panel__meta panel__meta--count">
-              {lineCount} lines · {characters} chars
-            </span>
-            <div className="voice-mode" role="group" aria-label="Voice behavior">
-              <button
-                type="button"
-                className="voice-mode__option"
-                aria-pressed={editing}
-                title="Speak code or a surgical edit; review it in a draft."
-                onClick={() => voice.setSetting("dictationMode", true)}
+        <div className="stage">
+          <section
+            className="panel panel--editor"
+            aria-label="Code editor"
+            data-draft={draft ? "true" : undefined}
+          >
+            <header className="panel__head">
+              <span className="dots" aria-hidden="true">
+                <span className="dot dot--red" />
+                <span className="dot dot--amber" />
+                <span className="dot dot--green" />
+              </span>
+              <span className="tab">playground.js</span>
+              <span className="panel__meta panel__meta--count">
+                {lineCount} lines · {characters} chars
+              </span>
+              <div className="voice-mode" role="group" aria-label="Voice behavior">
+                <button
+                  type="button"
+                  className="voice-mode__option"
+                  aria-pressed={editing}
+                  title="Speak code or a surgical edit; review it in a draft."
+                  onClick={() => voice.setSetting("dictationMode", true)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="voice-mode__option"
+                  aria-pressed={!editing}
+                  title="Ask questions about the code instead of editing it."
+                  onClick={() => voice.setSetting("dictationMode", false)}
+                >
+                  Ask
+                </button>
+              </div>
+              <span
+                className={["panel__meta", "panel__meta--hint", playground.notice ? "is-notice" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-tone={playground.notice?.tone}
+                title={playground.notice?.text}
+                role="status"
+                aria-live="polite"
               >
-                Edit
-              </button>
-              <button
-                type="button"
-                className="voice-mode__option"
-                aria-pressed={!editing}
-                title="Ask questions about the code instead of editing it."
-                onClick={() => voice.setSetting("dictationMode", false)}
-              >
-                Ask
-              </button>
-            </div>
-            <span
-              className={["panel__meta", "panel__meta--hint", playground.notice ? "is-notice" : ""]
-                .filter(Boolean)
-                .join(" ")}
-              data-tone={playground.notice?.tone}
-              title={playground.notice?.text}
-              role="status"
-              aria-live="polite"
-            >
-              {playground.notice?.text ??
-                (draft
-                  ? "draft · say “keep” or “discard”"
-                  : editing
-                    ? "speak or edit"
-                    : "ask a question")}
-            </span>
-            {playground.canUndoKeep ? (
-              <button
-                type="button"
-                className="panel__undo"
-                onClick={() => playground.revertKeptDraft()}
-                title="Undo the last keep"
-              >
-                Undo keep
-              </button>
-            ) : null}
-            {playground.draftHistory.length ? (
-              <a
-                className="panel__trail"
-                href="#drafts"
-                aria-label={`Open Drafts, ${playground.draftHistory.length} recent`}
-              >
-                Drafts <span>{playground.draftHistory.length}</span>
-              </a>
-            ) : null}
-          </header>
-          <CodeEditor
-            value={playground.code}
-            onChange={playground.setCode}
-            onReady={playground.onEditorReady}
-            changedLines={draftDiff?.addedLines}
-          />
-          {draft && draftDiff?.changed ? (
-            <PatchReview
-              note={draft.note}
-              diff={draftDiff}
-              onKeep={playground.applyDraft}
-              onDiscard={playground.discardDraft}
-              onRead={playground.describeDraft}
+                {playground.notice?.text ??
+                  (draft
+                    ? "draft · say “keep” or “discard”"
+                    : editing
+                      ? "speak or edit"
+                      : "ask a question")}
+              </span>
+              {playground.canUndoKeep ? (
+                <button
+                  type="button"
+                  className="panel__undo"
+                  onClick={() => playground.revertKeptDraft()}
+                  title="Undo the last keep"
+                >
+                  Undo keep
+                </button>
+              ) : null}
+              {playground.draftHistory.length ? (
+                <a
+                  className="panel__trail"
+                  href="#drafts"
+                  aria-label={`Open Drafts, ${playground.draftHistory.length} recent`}
+                >
+                  Drafts <span>{playground.draftHistory.length}</span>
+                </a>
+              ) : null}
+            </header>
+            <CodeEditor
+              value={playground.code}
+              onChange={playground.setCode}
+              onReady={playground.onEditorReady}
+              changedLines={draftDiff?.addedLines}
             />
-          ) : null}
-        </section>
+            {draft && draftDiff?.changed ? (
+              <PatchReview
+                id="draft-review"
+                note={draft.note}
+                diff={draftDiff}
+                hunks={draftHunks}
+                before={draft.before}
+                onKeep={(selection) => playground.applyDraft(selection)}
+                onKeepWithoutLog={playground.keepWithoutLog}
+                onSelectionChange={playground.setReviewSelection}
+                onDiscard={playground.discardDraft}
+                onRead={playground.describeDraft}
+              />
+            ) : null}
+          </section>
+
+          <ConsolePanel
+            lines={playground.output}
+            running={playground.running}
+            onClear={playground.clearOutput}
+          />
+        </div>
 
         <aside className="rail">
-          <MicPanel engine={playground.engine} onReloadEngine={playground.reloadEngine} />
-
           <VoiceDock
             assistantName="Lyra"
+            hints={false}
             typedPlaceholder={
               editing ? "Type code or a surgical command…" : "Type a command instead…"
             }
+          />
+
+          <BuildStatus
+            state={playground.buildState}
+            fixHint={playground.fixHint}
+            onCancel={playground.cancelBuild}
+            onDismiss={playground.dismissBuild}
+            onExplain={playground.explainFailure}
+            onFix={(hint) => playground.fixFailure(hint)}
+          />
+
+          {playground.clarification ? (
+            <ClarifyCard
+              clarification={playground.clarification}
+              onAnswer={playground.answerClarification}
+              onDismiss={playground.dismissClarification}
+            />
+          ) : null}
+
+          {playground.walkthrough ? (
+            <WalkthroughCard
+              walkthrough={playground.walkthrough}
+              onRead={playground.describeBuild}
+              onDismiss={playground.dismissWalkthrough}
+            />
+          ) : null}
+
+          {draft ? null : <Hints hints={playground.hints} onUse={playground.useHint} />}
+
+          <Toolbox
+            records={playground.workspace}
+            code={playground.code}
+            activeId={playground.activeBuildId}
+            onSelect={playground.selectBuild}
+            onProve={(id) => void playground.proveBuild(id)}
+            onTry={(id, args) => void playground.tryBuild(id, args)}
+            onFresh={playground.startFresh}
           />
 
           <DraftHistory
@@ -254,13 +344,10 @@ function PlaygroundView({ playground }: { playground: Playground }) {
             onClear={playground.clearDraftHistory}
           />
 
-          <ConsolePanel
-            lines={playground.output}
-            running={playground.running}
-            onClear={playground.clearOutput}
-          />
-
-          <VoiceLog entries={playground.log} onClear={playground.clearLog} />
+          <Diagnostics turns={playground.log.length}>
+            <MicPanel engine={playground.engine} onReloadEngine={playground.reloadEngine} />
+            <VoiceLog entries={playground.log} onClear={playground.clearLog} />
+          </Diagnostics>
         </aside>
       </main>
 
@@ -272,7 +359,10 @@ function PlaygroundView({ playground }: { playground: Playground }) {
           <kbd className="kbd">Esc</kbd> stop
         </span>
         <span>
-          <kbd className="kbd">Ctrl</kbd> + <kbd className="kbd">Enter</kbd> run
+          <kbd className="kbd">Ctrl K</kbd> commands
+        </span>
+        <span>
+          <kbd className="kbd">Ctrl ↵</kbd> run
         </span>
         <span>
           say <kbd className="kbd">keep</kbd> or <kbd className="kbd">discard</kbd> for a draft
@@ -282,6 +372,13 @@ function PlaygroundView({ playground }: { playground: Playground }) {
           gives it the GPU.
         </span>
       </footer>
+
+      <CommandPalette
+        open={playground.commandsOpen}
+        onOpen={playground.openCommands}
+        onClose={playground.closeCommands}
+        onBuild={(request) => void playground.build(request)}
+      />
     </div>
   );
 }

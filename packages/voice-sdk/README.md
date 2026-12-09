@@ -12,6 +12,7 @@ dependencies.
 - [Commands](#commands)
 - [Dictation](#dictation)
 - [Assistant](#assistant)
+- [Voice coder](#voice-coder)
 - [Speech output](#speech-output)
 - [Microphone diagnostics](#microphone-diagnostics)
 - [Adapters](#adapters)
@@ -434,6 +435,164 @@ Whisper already uses — so the answer is still local, still keyless, and costs 
 ~275 MB download. The model also repairs misheard voice edits and answers “what's next”.
 A scripted responder (`apps/playground/src/lib/assistant.ts`) is only the fallback when
 the model cannot load.
+
+## Voice coder
+
+`createVoiceCoder()` turns a voice coder from an app-specific flow into an SDK seam.
+The SDK owns the orchestration — write, stage a review, run, repair once — and the host
+owns everything app-specific: the model, the editor, the review card and the runner.
+
+```ts
+import { createVoiceCoder, type CodeWriter } from "@lyra/voice";
+
+const writer: CodeWriter = {
+  async write(file, request, signal, context) {
+    const code = await myModel(request, { file, context, signal });
+    return { ok: true, code, attempts: 1 };
+    // On failure: { ok: false, code: "", attempts: 1, reason: "…" }
+  },
+  // Optional. Runs once, only after the file failed to run.
+  async repair(file, code, error, signal) {
+    return myModel(`Fix this: ${error}`, { file, code, signal }); // string | null
+  },
+};
+
+const coder = createVoiceCoder({
+  writer,
+  ports: {
+    getFile: () => editor.getText(),
+    beginReview: (note) => review.begin(note),   // false refuses: a draft is open
+    replaceFile: (next) => editor.replaceAll(next),
+    getReview: () => review.current,             // { before: string } | null
+    run: (code) => runner.run(code),             // { error?: string }
+  },
+  // Include `previous` only when the new request actually refers back to it.
+  context: (request) => ({
+    ...(refersToLastBuild(request) ? { previous: lastBuild } : {}),
+    lastRun: lastRunResult,
+  }),
+  merge: (file, code, context) => mergeCode(file, code, context),
+  label: (request) => `Draft: ${request}`,       // default: “AI: <request>”
+  onState: (state) => statusCard.render(state),
+});
+
+const off = coder.subscribe((state) => console.log(state.phase, state.message));
+
+await coder.build("a function that adds two numbers");
+// writing → running → done | failed
+// repairing sits between a failed run and the second run.
+
+coder.state();    // the latest BuildState
+coder.cancel();   // true if something was running
+coder.build("…"); // a newer build supersedes the old one silently
+off();
+```
+
+```ts
+interface VoiceCoderOptions {
+  writer: CodeWriter;                                // required
+  ports: VoiceCoderPorts;                            // required
+  merge(file: string, code: string, context?: BuildContext): string; // required
+  context?(request: string): BuildContext | null;    // last build, run, selection
+  synthesize?(request: string, context?: BuildContext): string | null;
+  label?(request: string): string;                   // default: “AI: <request>”
+  onState?(state: BuildState): void;                 // every transition
+}
+
+interface BuildContext {
+  previous?: { request: string; code: string };      // only for a follow-up
+  lastRun?: { ok: boolean; error?: string; code?: string };
+  selection?: string;
+  line?: number;
+  data?: Record<string, unknown>;                    // host-owned extras
+}
+
+interface VoiceCoderPorts {
+  getFile(): string;
+  beginReview(note: string): boolean | void;
+  replaceFile(next: string): void;
+  getReview(): { before: string } | null;
+  run(code: string): Promise<{ error?: string }>;
+}
+
+interface VoiceCoder {
+  build(request: string): Promise<BuildState>;
+  cancel(): boolean;
+  state(): BuildState;
+  subscribe(listener: (state: BuildState) => void): () => void; // called once now
+}
+```
+
+### Phases
+
+`BuildState` is `{ phase, request, message, error?, failure?, followUp? }`; `error` is
+set only when the phase is `failed`, `failure` says whether the write, the run, the
+review or the file stopped it, and `followUp` carries the earlier request when the host
+supplied `previous` context. Offer **Fix it** only for a `run` failure: a build that
+stopped before running has no run error to repair.
+
+| Phase | Meaning |
+| --- | --- |
+| `idle` | Nothing has been built yet, or the host dismissed the card. |
+| `writing` | `synthesize` or `writer.write` is working. |
+| `running` | The new code was placed and `run` is executing it. |
+| `repairing` | The run failed; `writer.repair` is making its one attempt. |
+| `done` | The file ran without an error. It does **not** mean the review was kept. |
+| `failed` | The write, the run, the fix, the review or the file stopped it; the file may hold unreviewed code. |
+| `cancelled` | `cancel()` stopped the build, or its review was kept/discarded while a run or repair was in flight. |
+
+The order is fixed: `getFile` → write (or `synthesize`) → `merge` → `beginReview` →
+`replaceFile` → `run` → one `repair` → `run`. `merge` runs before the review opens,
+so it must be pure: a review that refuses leaves the file untouched and the merged
+text is discarded. The safety rules are worth knowing because they are the parts a
+host usually forgets:
+
+- The file must be byte-for-byte the snapshot from `getFile` before anything is
+  edited; if it moved while the model was writing, the build fails without touching it.
+- A review that is already open blocks the build (`beginReview` returns `false`); the
+  existing draft is never overwritten.
+- A repair may only replace the same live review, untouched. If the user kept or
+  discarded it while a run or repair was in flight, the fix is dropped and the build
+  settles as `cancelled` rather than reporting a stale `done`.
+- A cancelled or timed-out write is not retried — start a new build instead.
+- `context(request)` is read once, after the file snapshot. It is optional and a
+  throwing host callback cannot fail the build. Include `previous` only when the new
+  request refers back to the last build and that code is still in the file; the
+  controller then marks every phase with `followUp` and passes the context to
+  `synthesize`, `writer.write` and `merge`. A request for a new function must not
+  inherit the old one.
+- `synthesize` is called first with the same context: return code for a common ask or
+  a deterministic follow-up (the playground renames a function without the model) and
+  the model is never invoked; return `null` and `writer.write` handles it. `merge`
+  decides whether new code is appended or replaces the file; Keep versus Discard stays
+  with the host's review UI.
+
+### Follow-ups and failure help
+
+A follow-up is only as good as its context. The host decides what the new request
+refers to, and passes it as `previous`; the controller never guesses from the text. A
+writer can then ask for a revised function, and `merge` can replace the previous block
+instead of appending a duplicate. The playground does exactly that:
+
+- `apps/playground/src/lib/coder.ts` recognizes referential requests ("make it async",
+  "rename it to flip") and refuses to treat them as new recipes.
+- A rename is deterministic: the function and its calls change, while `.reverse()` on a
+  string stays a string method.
+- A model follow-up gets the previous function, the file, any selection and the last
+  run error in its prompt.
+- The Build card shows `BuildState.followUp`, so the person can see what is being
+  revised.
+
+`lastRun` is independent of follow-ups. A host can pass it on every build, so a fix
+request knows the exact error and the code that produced it; the playground's
+**Why?**/**Fix it** actions use it, and the SDK does not require a build to have
+succeeded for a context to be useful.
+
+The controller trusts `writer.write()` to return code that parses; extraction and
+validation belong there. `createVoiceCoder()` never throws for a failed build — read the
+returned `BuildState`. The playground wires it up in
+`apps/playground/src/lib/usePlayground.ts`; `BuildStatus` is a small reference for
+your own status card.
 
 ## Speech output
 

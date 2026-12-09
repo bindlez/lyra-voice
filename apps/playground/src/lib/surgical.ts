@@ -223,21 +223,54 @@ function selectionLines(code: string, selection: EditorSelection): LineRange {
   };
 }
 
-/** A slash starts a regex literal, not division, in expression position. */
+/** A word that can only be followed by a regex, never by a division. */
+const REGEX_AFTER_WORD = new Set([
+  "await",
+  "case",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+/**
+ * A slash starts a regex literal, not division, in expression position.
+ *
+ * This reads backwards from the slash instead of slicing the whole prefix: a
+ * file with one division per line used to cost O(n²) here (370 ms at 2,000
+ * lines), and it runs on the dictation path.
+ */
 function regexStartsAt(code: string, index: number): boolean {
-  const before = code.slice(0, index).trimEnd();
-  if (!before) return true;
+  let cursor = index - 1;
+  while (cursor >= 0 && /\s/.test(code[cursor]!)) cursor -= 1;
+  if (cursor < 0) return true;
+  const previous = code[cursor]!;
   // `total++ / 2` is division, not the start of a regex.
-  if (/(?:\+\+|--)\s*$/.test(before)) return false;
-  const previous = before[before.length - 1]!;
+  if (
+    (previous === "+" && code[cursor - 1] === "+") ||
+    (previous === "-" && code[cursor - 1] === "-")
+  ) {
+    return false;
+  }
   if (previous === ")") {
     // A regex can begin after an if/while/for header, while a call is divided.
-    return /\b(?:if|while|for|with|switch|catch)\s*\([\s\S]*\)\s*$/.test(before);
+    return /\b(?:if|while|for|with|switch|catch)\s*\([\s\S]*\)\s*$/.test(
+      code.slice(0, cursor + 1),
+    );
   }
   if (/[\w$\]\}"'`]/.test(previous)) {
-    return /(?:^|[^\w$])(?:return|case|throw|typeof|instanceof|in|of|delete|void|new|yield|await|else|do)\s*$/.test(
-      before,
-    );
+    // Only the identifier immediately before the slash decides.
+    let start = cursor;
+    while (start >= 0 && /[\w$]/.test(code[start]!)) start -= 1;
+    return REGEX_AFTER_WORD.has(code.slice(start + 1, cursor + 1));
   }
   return "([{=,:;!&|?+-*%^~<>".includes(previous);
 }
@@ -263,6 +296,223 @@ function skipRegexLiteral(code: string, index: number, end: number): number {
   }
   while (cursor < end && /[a-z]/i.test(code[cursor]!)) cursor += 1;
   return cursor;
+}
+
+/* ------------------------------------------------------------------ *
+ * The names in a file
+ * ------------------------------------------------------------------ */
+
+/** Structure, never a name a speaker means. */
+const NAME_KEYWORDS = new Set([
+  "as",
+  "async",
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "declare",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "from",
+  "function",
+  "get",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "instanceof",
+  "interface",
+  "let",
+  "namespace",
+  "new",
+  "null",
+  "of",
+  "private",
+  "protected",
+  "public",
+  "readonly",
+  "return",
+  "set",
+  "static",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "type",
+  "typeof",
+  "undefined",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+]);
+
+export interface CodeName {
+  word: string;
+  /** 1-based line number. */
+  line: number;
+  /** 0-based column within its line. */
+  column: number;
+}
+
+/**
+ * Blank comment, string, regex and template *text* so only code is left. Every
+ * offset and newline stays where it was, which is what makes the result usable
+ * for line checks and name positions. A template's `${…}` is code, so it stays.
+ */
+export function maskNonCode(code: string): string {
+  const out = code.split("");
+  maskRange(code, out, 0, code.length);
+  return out.join("");
+}
+
+/** Masks [from, to) in place; offsets and newlines never move. */
+function maskRange(code: string, out: string[], from: number, to: number): void {
+  let index = from;
+  while (index < to) {
+    const char = code[index]!;
+    const next = code[index + 1];
+    if (char === "/" && next === "/") {
+      const newline = code.indexOf("\n", index + 2);
+      const stop = newline === -1 || newline > to ? to : newline;
+      blankRange(out, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      const close = code.indexOf("*/", index + 2);
+      const stop = close === -1 || close + 2 > to ? to : close + 2;
+      blankRange(out, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === "/" && regexStartsAt(code, index)) {
+      const stop = Math.min(skipRegexLiteral(code, index, to), to);
+      blankRange(out, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const stop = Math.min(skipStringLiteral(code, index), to);
+      blankRange(out, index, stop);
+      index = stop;
+      continue;
+    }
+    if (char === "`") {
+      index = maskTemplateText(code, out, index, to);
+      continue;
+    }
+    index += 1;
+  }
+}
+
+function blankRange(out: string[], from: number, to: number): void {
+  for (let index = from; index < to && index < out.length; index += 1) {
+    if (out[index] !== "\n") out[index] = " ";
+  }
+}
+
+/** Returns the index just past the closing quote, or the line break that ends it. */
+function skipStringLiteral(code: string, index: number): number {
+  const quote = code[index]!;
+  let cursor = index + 1;
+  while (cursor < code.length) {
+    const char = code[cursor]!;
+    if (char === "\\") {
+      cursor += 2;
+      continue;
+    }
+    if (char === quote) return cursor + 1;
+    // An unterminated quote must not swallow the rest of the file.
+    if (char === "\n") return cursor;
+    cursor += 1;
+  }
+  return cursor;
+}
+
+/** Masks a template's text, leaving each `${…}` as the code it is. */
+function maskTemplateText(code: string, out: string[], index: number, to: number): number {
+  let cursor = index + 1;
+  while (cursor < to) {
+    const char = code[cursor]!;
+    if (char === "\\") {
+      out[cursor] = " ";
+      if (cursor + 1 < to && code[cursor + 1] !== "\n") out[cursor + 1] = " ";
+      cursor += 2;
+      continue;
+    }
+    if (char === "`") return cursor + 1;
+    if (char === "$" && code[cursor + 1] === "{") {
+      // The sigil is syntax; the expression inside it is code, and any template
+      // nested in it is masked by the same walk (rather than read as code).
+      out[cursor] = " ";
+      out[cursor + 1] = " ";
+      const close = blockEnd(code, cursor + 1);
+      const stop = close === -1 ? to : Math.min(close, to);
+      maskRange(code, out, cursor + 2, Math.max(cursor + 2, stop - 1));
+      cursor = stop;
+      continue;
+    }
+    if (char !== "\n") out[cursor] = " ";
+    cursor += 1;
+  }
+  return cursor;
+}
+
+/** 0-based line index for an offset, given where each line starts. */
+function lineIndexAt(starts: number[], offset: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (starts[mid]! <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/**
+ * Every name a person could mean when they talk about this file, in reading
+ * order: identifiers in code, never comment, string, regex or template text,
+ * and never keywords, member names (`items.length`) or object keys.
+ *
+ * A rename behaves the same way, so a name listed here can actually be edited.
+ */
+export function codeNames(code: string): CodeName[] {
+  const masked = maskNonCode(code);
+  const starts = [0];
+  for (let index = 0; index < masked.length; index += 1) {
+    if (masked[index] === "\n") starts.push(index + 1);
+  }
+
+  const names: CodeName[] = [];
+  for (const match of masked.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const word = match[0];
+    if (NAME_KEYWORDS.has(word)) continue;
+    const at = match.index ?? 0;
+    const end = at + word.length;
+    const previous = previousNonSpace(masked, at);
+    const member = previous >= 0 && masked[previous] === "." && masked[previous - 1] !== ".";
+    if (member || isPropertyKey(masked, at, end) || isMethodKey(masked, at, end)) continue;
+    const line = lineIndexAt(starts, at);
+    names.push({ word, line: line + 1, column: at - starts[line]! });
+  }
+  return names;
 }
 
 /** Whether an occurrence sits inside a parameter/argument list. */
@@ -464,6 +714,45 @@ function findCodeWord(
     index += 1;
   }
   return found;
+}
+
+/**
+ * Rename a real identifier everywhere the parser considers code: not in
+ * comments, strings, regexes, property keys or property accesses. Used by the
+ * deterministic follow-up before the model is ever asked.
+ */
+export function renameCodeWord(code: string, from: string, to: string): string | null {
+  if (!from || from === to) return null;
+  const occurrences = findCodeWord(code, from);
+  if (!occurrences.length) return null;
+  let next = code;
+  for (const occurrence of [...occurrences].reverse()) {
+    next = `${next.slice(0, occurrence.from)}${to}${next.slice(occurrence.to)}`;
+  }
+  return next;
+}
+
+/**
+ * The declaration for `name`, through its matching brace and a directly
+ * following one-line console.log sample. Used to keep an edited build
+ * addressable for a follow-up instead of falling back to an older function.
+ */
+export function functionBlock(code: string, name: string): string | null {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`\\b(?:async\\s+)?function\\s+${escaped}\\s*\\(`).exec(code);
+  if (!match) return null;
+  // The body brace comes after the parameter list; a destructured parameter
+  // has its own braces before it, so reuse the parser's body finder.
+  const open = functionBodyAfterParens(code, match.index);
+  if (open === -1) return null;
+  const close = blockEnd(code, open);
+  if (close === -1) return null;
+  let end = close;
+  // Build recipes put their proof directly after the function. Including it in
+  // the remembered block lets a follow-up replace both, not leave a stale call.
+  const sample = /^\s*console\.log\([^\n]*\)\s*;?\s*\n?/.exec(code.slice(close));
+  if (sample) end = close + sample[0].length;
+  return code.slice(match.index, end).trim();
 }
 
 /** Match braces while ignoring quotes, template strings, and comments. */
@@ -702,6 +991,26 @@ export function parseSurgicalInstruction(
     };
   }
 
+  const scopedLine =
+    /^(?:change|set|update|replace)\s+(?:the\s+)?line\s+(\d+)\s+(?:of|in)\s+(?:the\s+)?([A-Za-z_$][\w$]*)\s+(?:to|with)\s+([\s\S]+)$/i.exec(
+      text,
+    );
+  if (scopedLine) {
+    const name = scopedLine[2]!;
+    const block = scopeBlock(code, name);
+    if (isError(block)) return block;
+    const blockCode = code.slice(block.start, block.end);
+    const local = parseLineNumber(scopedLine[1]!, countLines(blockCode));
+    if (typeof local !== "number") return local;
+    const payload = scopedLine[3]!.trim();
+    if (!payload) return { error: "What should the new line say?" };
+    const edit = replaceLineBlock(blockCode, { start: local, end: local }, payload);
+    return {
+      edits: [{ from: block.start + edit.from, to: block.start + edit.to, text: edit.text }],
+      description: `Change line ${local} of ${name}`,
+    };
+  }
+
   const replaceCurrentLine =
     /^(?:replace|change|set)\s+(?:the\s+)?(?:this|current|that|the current)?\s*line\s+(?:with|to)\s+([\s\S]+)$/i.exec(
       text,
@@ -784,6 +1093,24 @@ export function parseSurgicalInstruction(
       edits: [insertLines(code, { start: parsed, end: parsed }, where, payload)],
       description: `Insert ${where} line ${parsed}`,
     };
+  }
+
+  const removeComment =
+    /^(?:remove|delete|drop)\s+(?:the\s+)?comment(?:\s+(?:on|in)\s+(?:line\s+)?(\S+))?$/i.exec(text);
+  if (removeComment) {
+    const range = removeComment[1] ? parseLineRange(removeComment[1], total) : current;
+    if (isError(range)) return range;
+    const edits = lineEdits(code, range, (line, start) => {
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+      const body = line.slice(indent.length);
+      if (!body.startsWith("//")) return null;
+      const prefix = body.startsWith("// ") ? 3 : 2;
+      return { from: start + indent.length, to: start + indent.length + prefix, text: "" };
+    });
+    if (!edits.length) {
+      return { error: `There is no comment in ${lineLabel(range)} to remove.` };
+    }
+    return { edits, description: `Remove ${lineLabel(range)} comment` };
   }
 
   const deleteRequest = /^(?:delete|remove|drop)\s+(?:the\s+)?(?:line|lines)\s+(.+)$/i.exec(text);
@@ -1110,6 +1437,211 @@ export function diffCode(before: string, after: string): LineDiff {
     addedLines,
     changed: true,
   };
+}
+
+export interface ReviewHunk {
+  id: string;
+  /** 0-based line in `before` where this change starts. */
+  beforeStart: number;
+  /** Lines removed from `before`. */
+  beforeCount: number;
+  /** Replacement lines for this hunk. */
+  afterLines: string[];
+  /** The changed lines, for a compact per-hunk review. */
+  lines: DiffLine[];
+}
+
+/** Stable identity for one changed line inside a hunk. */
+export function reviewLineKey(hunk: ReviewHunk, index: number): string {
+  return `${hunk.id}:${index}`;
+}
+
+export interface ReviewAddedLine {
+  line: DiffLine;
+  /** Index in the hunk's full line list. */
+  index: number;
+  key: string;
+}
+
+/** The added lines in a hunk, with the identity the review uses for them. */
+export function reviewAddedLines(hunk: ReviewHunk): ReviewAddedLine[] {
+  return hunk.lines.flatMap((line, index) =>
+    line.kind === "add" ? [{ line, index, key: reviewLineKey(hunk, index) }] : [],
+  );
+}
+
+export interface ReviewSelection {
+  hunks: string[];
+  excludedLines?: string[];
+}
+
+/** A stable content/address id: re-running the same diff must reuse it. */
+function hunkId(beforeStart: number, beforeCount: number, afterLines: string[]): string {
+  const payload = `${beforeStart}:${beforeCount}:${afterLines.join("\n")}`;
+  let hash = 2166136261;
+  for (let index = 0; index < payload.length; index += 1) {
+    hash ^= payload.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `hunk-${beforeStart}-${beforeCount}-${(hash >>> 0).toString(36)}`;
+}
+
+/**
+ * Split a diff into independently acceptable hunks. Consecutive removed and
+ * added lines belong to one hunk; an unchanged line starts a new one.
+ */
+export function reviewHunks(before: string, after: string): ReviewHunk[] {
+  if (before === after) return [];
+  const ops = rawDiff(before.split("\n"), after.split("\n"));
+  const hunks: ReviewHunk[] = [];
+  let cursor = 0;
+  let group: RawOp[] | null = null;
+  let groupStart = 0;
+
+  const flush = () => {
+    if (!group) return;
+    const lines: DiffLine[] = group.map((op) => ({
+      kind: op.kind,
+      text: op.text,
+      ...(op.beforeLine ? { beforeLine: op.beforeLine } : {}),
+      ...(op.afterLine ? { afterLine: op.afterLine } : {}),
+    }));
+    const beforeCount = group.filter((op) => op.kind === "remove").length;
+    const afterLines = group.filter((op) => op.kind === "add").map((op) => op.text);
+    hunks.push({
+      id: hunkId(groupStart, beforeCount, afterLines),
+      beforeStart: groupStart,
+      beforeCount,
+      afterLines,
+      lines,
+    });
+    group = null;
+  };
+
+  for (const op of ops) {
+    if (op.kind === "context") {
+      flush();
+      cursor += 1;
+      continue;
+    }
+    if (!group) {
+      groupStart = cursor;
+      group = [];
+    }
+    group.push(op);
+    if (op.kind === "remove") cursor += 1;
+  }
+  flush();
+  return hunks;
+}
+
+/** Rebuild the file with only the chosen hunks. */
+export function applyReviewHunks(
+  before: string,
+  hunks: ReviewHunk[],
+  selected: Iterable<string>,
+  excludedLines: Iterable<string> = [],
+): string {
+  const keep = new Set(selected);
+  const dropLine = new Set(excludedLines);
+  const lines = before.split("\n");
+  const result: string[] = [];
+  let cursor = 0;
+  for (const hunk of [...hunks].sort((left, right) => left.beforeStart - right.beforeStart)) {
+    if (!keep.has(hunk.id)) continue;
+    const added = reviewAddedLines(hunk);
+    const keptAdds = added
+      .filter(({ key }) => !dropLine.has(key))
+      .map(({ line }) => line.text);
+    // If every added line is unchecked, leave the original lines alone. This
+    // restores a replaced line instead of deleting both sides of the change.
+    if (added.length && !keptAdds.length) continue;
+    const partialReplacement =
+      added.length > 0 && keptAdds.length < added.length && hunk.beforeCount > 0;
+    if (partialReplacement) {
+      // A replacement hunk mixes two intents. If the person keeps only some of
+      // its added lines, preserve the removed originals too; dropping them as
+      // well would silently change behavior behind a selection that still parses.
+      result.push(...lines.slice(cursor, hunk.beforeStart));
+      result.push(
+        ...hunk.lines.filter((line) => line.kind === "remove").map((line) => line.text),
+        ...keptAdds,
+      );
+      cursor = hunk.beforeStart + hunk.beforeCount;
+      continue;
+    }
+    result.push(...lines.slice(cursor, hunk.beforeStart));
+    result.push(...keptAdds);
+    cursor = hunk.beforeStart + hunk.beforeCount;
+  }
+  result.push(...lines.slice(cursor));
+  return result.join("\n");
+}
+
+/**
+ * Remove only the added lines that match, keeping the rest of the draft.
+ * This is what makes “keep the function, drop the sample log” work when the
+ * function and its log arrive as one contiguous hunk.
+ */
+export function removeAddedLines(
+  before: string,
+  after: string,
+  remove: (line: string) => boolean,
+): string {
+  if (before === after) return after;
+  const ops = rawDiff(before.split("\n"), after.split("\n"));
+  const lines: string[] = [];
+  let group: RawOp[] = [];
+  const flush = () => {
+    if (!group.length) return;
+    const added = group.filter((op) => op.kind === "add");
+    const kept = added.filter((op) => !remove(op.text));
+    if (added.length && !kept.length) {
+      // The only additions were logs. If they replaced existing lines, put the
+      // original code back instead of deleting both sides of the replacement.
+      lines.push(...group.filter((op) => op.kind === "remove").map((op) => op.text));
+    } else {
+      lines.push(...kept.map((op) => op.text));
+    }
+    group = [];
+  };
+  for (const op of ops) {
+    if (op.kind === "context") {
+      flush();
+      lines.push(op.text);
+      continue;
+    }
+    group.push(op);
+  }
+  flush();
+  return lines.join("\n");
+}
+
+/**
+ * Does this file parse as the script the sandbox will run? Partial acceptance
+ * uses `new Function` for the same parser as the runner, without executing it.
+ */
+export function partialReviewIssue(code: string): string | null {
+  try {
+    new Function(code);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Validate a selected subset before Keep. The caller keeps the full draft
+ * available when this reports an issue, rather than committing broken code.
+ */
+export function reviewSelection(
+  before: string,
+  after: string,
+  selected: Iterable<string>,
+  excludedLines: Iterable<string> = [],
+): { text: string; issue: string | null } {
+  const text = applyReviewHunks(before, reviewHunks(before, after), selected, excludedLines);
+  return { text, issue: partialReviewIssue(text) };
 }
 
 /** One sentence for the spoken “what changed?” review. */

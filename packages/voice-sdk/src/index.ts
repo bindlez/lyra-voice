@@ -33,6 +33,25 @@ export {
   type TextEditorBridge,
 } from "./commands/editor";
 
+export { createVoiceCoder, firstCheckFailure, summarizeChecks } from "./coder/controller";
+export type {
+  BuildContext,
+  BuildFailure,
+  BuildPhase,
+  BuildState,
+  BuildTarget,
+  CheckCase,
+  CheckResult,
+  CheckSummary,
+  CodeWriteResult,
+  CodeWriter,
+  SynthesisResult,
+  VoiceCoder,
+  VoiceCoderOptions,
+  VoiceCoderPorts,
+  WriteProgress,
+} from "./coder/types";
+
 export { formatDictation } from "./dictation/format";
 export { toSpeakable, humanizeCode, stripMarkdown, type SpeakableOptions } from "./output/speech-text";
 export { SentenceStream, splitIntoChunks, splitLong } from "./output/chunk";
@@ -46,9 +65,12 @@ export {
 } from "./input/web-speech";
 export { createBrowserSynthesis, browserSynthesis, type BrowserSynthesisOptions } from "./output/browser-synthesis";
 export { createUploadRecognition, type UploadRecognitionOptions } from "./input/upload-recognition";
+export { resampleTo16k, cleanWhisperText } from "./input/whisper-audio";
 export {
   createWhisperRecognition,
+  transcribeWhisperClip,
   DEFAULT_WHISPER_MODEL,
+  type WhisperClipOptions,
   type WhisperOptions,
   type WhisperPipeline,
   type WhisperRecognitionAdapter,

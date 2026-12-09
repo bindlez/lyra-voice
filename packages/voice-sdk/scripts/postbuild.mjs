@@ -5,12 +5,13 @@
  *     not only inside a bundler
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 mkdirSync("dist/react", { recursive: true });
 copyFileSync("src/react/styles.css", "dist/react/styles.css");
-copyFileSync("src/react/styles.css", "dist/styles.css");
+// Older builds also emitted dist/styles.css; exports only use dist/react/styles.css.
+rmSync("dist/styles.css", { force: true });
 
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*)(["'])(\.[^"']*)\2/g;
 

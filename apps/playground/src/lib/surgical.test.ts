@@ -2,10 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { EditorSelection } from "@lyra/voice";
 import {
   applyPlan,
+  applyReviewHunks,
+  codeNames,
   describeDiff,
   diffCode,
   insertDictatedText,
+  maskNonCode,
   parseSurgicalInstruction,
+  partialReviewIssue,
+  removeAddedLines,
+  reviewAddedLines,
+  reviewHunks,
+  reviewLineKey,
   type SurgicalPlan,
 } from "./surgical";
 
@@ -188,6 +196,16 @@ describe("surgical comments and whole-word renames", () => {
     expect(back).toBe(CODE);
   });
 
+  it("removes the comment on the current line", () => {
+    const commented = applyPlan(CODE, parsePlan("comment line 2"));
+    const removed = applyPlan(
+      commented,
+      parsePlan("remove the comment", commented, at(commented.indexOf("  // const total"))),
+    );
+
+    expect(removed).toBe(CODE);
+  });
+
   it("renames every whole-word occurrence", () => {
     const plan = parsePlan("replace total with sum");
 
@@ -205,6 +223,16 @@ describe("surgical comments and whole-word renames", () => {
     const renamed = applyPlan(CODE, plan);
     expect(renamed.split("\n")[1]).toBe("  const sum = a + b;");
     expect(renamed.split("\n")[5]).toBe("const total = 0;");
+  });
+
+  it("changes one numbered line inside a named function", () => {
+    const plan = parsePlan("change line 2 of add to return a * b");
+    const changed = applyPlan(CODE, plan);
+
+    expect(plan.description).toBe("Change line 2 of add");
+    expect(changed.split("\n")[1]).toBe("  return a * b");
+    expect(changed).toContain("const total = 0;");
+    expect(changed).toContain("function report()");
   });
 
   it("resolves a scope from its declaration, not an earlier call or brace", () => {
@@ -504,5 +532,154 @@ describe("line diff", () => {
 
     expect(diff).toMatchObject({ changed: false, added: 0, removed: 0, lines: [] });
     expect(describeDiff(diff)).toBe("No changes yet.");
+  });
+});
+
+describe("maskNonCode", () => {
+  it("masks text without moving anything", () => {
+    const code = 'const note = "say \\"hi\\""; // done\nconst kept = 1;\n';
+    const masked = maskNonCode(code);
+
+    expect(masked).toHaveLength(code.length);
+    expect(masked.split("\n")).toHaveLength(code.split("\n").length);
+    expect(masked).toContain("const kept");
+    expect(masked).not.toContain("done");
+  });
+});
+
+describe("code names", () => {
+  it("skips comment, string and regex text", () => {
+    const code = [
+      "// rename total to sum",
+      'const label = "total amount";',
+      "const pattern = /total/g;",
+      "const kept = 1;",
+    ].join("\n");
+
+    expect(codeNames(code).map((entry) => entry.word)).toEqual(["label", "pattern", "kept"]);
+  });
+
+  it("is not derailed by a quote inside a regex", () => {
+    const names = codeNames('const re = /["]]/;\nconst kept = 1;\nconst other = 2;\n');
+    expect(names.map((entry) => entry.word)).toEqual(["re", "kept", "other"]);
+  });
+
+  it("reads a template's interpolation as code but its text as text", () => {
+    const names = codeNames("const label = `total: ${amount}`;\n");
+    expect(names.map((entry) => entry.word)).toEqual(["label", "amount"]);
+  });
+
+  it("does not read a template nested in an interpolation as code", () => {
+    const names = codeNames("const outer = `a ${`b ${total}`}`;\nconst kept = 1;\n");
+    expect(names.map((entry) => entry.word)).toEqual(["outer", "total", "kept"]);
+  });
+
+  it("keeps spread arguments and skips members and object keys", () => {
+    const code = "const all = [...items];\nconst shape = { total: 1 };\nconst size = shape.total;\n";
+    const names = [...new Set(codeNames(code).map((entry) => entry.word))];
+    expect(names).toEqual(["all", "items", "shape", "size"]);
+  });
+
+  it("reports the line and column of each name", () => {
+    expect(codeNames("const a = 1;\nconst b = a;\n")).toEqual([
+      { word: "a", line: 1, column: 6 },
+      { word: "b", line: 2, column: 6 },
+      { word: "a", line: 2, column: 10 },
+    ]);
+  });
+
+  it("stays linear on a file with a division on every line", () => {
+    const code = Array.from(
+      { length: 2_000 },
+      (_, index) => `const ratio${index} = total / ${index + 1};`,
+    ).join("\n");
+    const started = performance.now();
+    const names = codeNames(code);
+    const elapsed = performance.now() - started;
+
+    expect(names.length).toBeGreaterThan(2_000);
+    // Reading backwards from the slash took this from 370 ms to a few ms; the
+    // bound is loose enough for a slow machine and tight enough to catch O(n²).
+    expect(elapsed).toBeLessThan(150);
+  });
+
+  it("removes an added log without removing its neighbouring function", () => {
+    const before = "function helper() {\n  return 1;\n}";
+    const after = `${before}\n\nfunction extra() {\n  return 2;\n}\n\nconsole.log(extra());`;
+    const stripped = removeAddedLines(before, after, (line) =>
+      /^\s*console\.log\s*\(/.test(line),
+    );
+
+    expect(stripped).toContain("function extra()");
+    expect(stripped).not.toContain("console.log(extra());");
+    expect(stripped).toContain("function helper()");
+  });
+
+  it("restores code when an added log replaced an existing line", () => {
+    const before = "function f() {\n  return 1;\n}";
+    const after = "function f() {\n  console.log(1);\n}";
+
+    expect(removeAddedLines(before, after, (line) => /^\s*console\.log\s*\(/.test(line))).toBe(
+      before,
+    );
+  });
+
+  it("excludes one added line while keeping the rest of its hunk", () => {
+    const before = "function helper() {\n  return 1;\n}";
+    const after = `${before}\n\nconsole.log(helper());`;
+    const hunks = reviewHunks(before, after);
+    const logKey = hunks
+      .flatMap((hunk) =>
+        hunk.lines.map((line, index) => ({ line, key: reviewLineKey(hunk, index) })),
+      )
+      .find(({ line }) => line.kind === "add" && line.text.includes("console.log"))?.key;
+
+    expect(logKey).toBeDefined();
+    const kept = applyReviewHunks(
+      before,
+      hunks,
+      hunks.map((hunk) => hunk.id),
+      [logKey!],
+    );
+    expect(kept).toContain("function helper()");
+    expect(kept).not.toContain("console.log");
+  });
+
+  it("restores replaced code when only part of a replacement hunk is kept", () => {
+    const before = "function f() {\n  return value;\n}";
+    const after = "function f() {\n  const x = value;\n  console.log(x);\n}";
+    const hunks = reviewHunks(before, after);
+    const log = hunks
+      .flatMap((hunk) => reviewAddedLines(hunk))
+      .find(({ line }) => line.text.includes("console.log"));
+
+    expect(log).toBeDefined();
+    const kept = applyReviewHunks(
+      before,
+      hunks,
+      hunks.map((hunk) => hunk.id),
+      [log!.key],
+    );
+    expect(kept).toContain("return value;");
+    expect(kept).toContain("const x = value;");
+    expect(kept).not.toContain("console.log");
+  });
+
+  it("validates a partial selection even when the draft started from empty", () => {
+    const before = "";
+    const after = "function f() {\n  return 1;\n}\nconsole.log(f());";
+    const hunks = reviewHunks(before, after);
+    const close = hunks
+      .flatMap((hunk) => reviewAddedLines(hunk))
+      .find(({ line }) => line.text === "}");
+
+    expect(close).toBeDefined();
+    const subset = applyReviewHunks(
+      before,
+      hunks,
+      hunks.map((hunk) => hunk.id),
+      [close!.key],
+    );
+    expect(partialReviewIssue(subset)).not.toBeNull();
   });
 });

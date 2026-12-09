@@ -180,6 +180,61 @@ function extractText(output: WhisperOutput | WhisperOutput[]): string {
   return items.map((item) => (item && typeof item.text === "string" ? item.text : "")).join(" ");
 }
 
+/**
+ * Decoding options for one model. English-only models reject `task` and
+ * `language` outright ("Cannot specify `task` or `language` for an English-only
+ * model"), which surfaced as a transcription error after the model had loaded
+ * and heard the speaker.
+ */
+function transcriptionOptions(model: string, language?: string): Record<string, unknown> {
+  const options: Record<string, unknown> = { return_timestamps: false };
+  if (!model.endsWith(".en")) {
+    options.task = "transcribe";
+    if (language) options.language = language;
+  }
+  return options;
+}
+
+export interface WhisperClipOptions {
+  /** Hugging Face model id. Default `onnx-community/whisper-base.en`. */
+  model?: string;
+  /** `auto` prefers WebGPU and falls back to WebAssembly. Default `auto`. */
+  device?: "auto" | "webgpu" | "wasm";
+  /** Language for multilingual models, e.g. `"english"`. `.en` models ignore it. */
+  language?: string;
+  /** Loading progress, for a status line in your UI. */
+  onStatus?: (status: WhisperStatus, message?: string) => void;
+  /** Custom loader — return a Whisper pipeline, e.g. from your own bundle. */
+  load?: () => Promise<WhisperPipeline>;
+}
+
+/**
+ * Transcribe one finished clip — an uploaded file, a recording, a test fixture —
+ * with the same pinned Transformers.js build, model and text cleanup the live
+ * adapter uses. `audio` must be mono float samples at 16 kHz; `resampleTo16k`
+ * converts a clip decoded at the browser's own rate.
+ *
+ * ```ts
+ * const text = await transcribeWhisperClip(samples, { model: "onnx-community/whisper-tiny.en" });
+ * ```
+ */
+export async function transcribeWhisperClip(
+  audio: Float32Array,
+  options: WhisperClipOptions = {},
+): Promise<string> {
+  if (!audio.length) return "";
+  const model = options.model ?? DEFAULT_WHISPER_MODEL;
+  const load = options.load ?? (() => loadFromCdn(model, options.device ?? "auto", () => undefined));
+  options.onStatus?.("loading", LOAD_MESSAGE);
+  const pipeline = await load();
+  options.onStatus?.("transcribing");
+  const text = cleanWhisperText(
+    extractText(await pipeline(audio, transcriptionOptions(model, options.language))),
+  );
+  options.onStatus?.("ready");
+  return text;
+}
+
 export function createWhisperRecognition(options: WhisperOptions = {}): WhisperRecognitionAdapter {
   const model = options.model ?? DEFAULT_WHISPER_MODEL;
   let sensitivity = 0.55;
@@ -218,16 +273,9 @@ export function createWhisperRecognition(options: WhisperOptions = {}): WhisperR
   /** A final the segmenter emitted while those samples were arriving. */
   let closingFinal: Float32Array | null = null;
 
-  // English-only models reject `task` and `language` outright ("Cannot specify
-  // `task` or `language` for an English-only model"), which surfaced as a
-  // transcription error after the model had loaded and heard the speaker.
   const englishOnly = model.endsWith(".en");
   const language = options.language;
-  const asrOptions: Record<string, unknown> = { return_timestamps: false };
-  if (!englishOnly) {
-    asrOptions.task = "transcribe";
-    if (language) asrOptions.language = language;
-  }
+  const asrOptions = transcriptionOptions(model, language);
 
   // Byte counts across the model's files, so the first download can say how far
   // it has got. The total isn't known while files are still being discovered,

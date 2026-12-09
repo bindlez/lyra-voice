@@ -71,6 +71,27 @@ describe("routing", () => {
     expect(calls).toEqual(["go:12"]);
   });
 
+  it("previews the command it would run and respects when gates", () => {
+    const gate = { ready: false };
+    const { voice } = harness({
+      data: () => gate,
+      commands: [
+        {
+          id: "revise",
+          phrases: ["make it async"],
+          when: ({ data }) => Boolean(data.ready),
+          run: () => {},
+        },
+      ],
+    });
+
+    expect(voice.match("make it async")).toBeNull();
+    gate.ready = true;
+    expect(voice.match("make it async")).toMatchObject({ id: "revise", phrase: "make it async" });
+    expect(voice.match("unrelated")).toBeNull();
+    expect(voice.match("   ")).toBeNull();
+  });
+
   it("prefers the specific command", async () => {
     const { voice, calls } = harness();
     await voice.dispatch("run the code");
@@ -92,6 +113,19 @@ describe("routing", () => {
     voice.on("command", (event) => seen.push(event.id));
     await voice.dispatch("run the code");
     expect(seen).toEqual(["run"]);
+  });
+
+  it("commandsOnly never falls through to dictation", async () => {
+    const { voice } = harness();
+    const dictated: string[] = [];
+    voice.on("dictation", (event) => dictated.push(event.text));
+
+    const missed = await voice.dispatch("hello world", { commandsOnly: true });
+    expect(missed).toMatchObject({ kind: "ignored", reason: "no matching command" });
+    expect(dictated).toEqual([]);
+
+    const hit = await voice.dispatch("run", { commandsOnly: true });
+    expect(hit).toMatchObject({ kind: "command", commandId: "run" });
   });
 
   it("falls back to formatted dictation", async () => {

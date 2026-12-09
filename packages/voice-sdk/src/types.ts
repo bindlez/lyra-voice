@@ -155,12 +155,24 @@ export interface CommandContext {
   data: Record<string, unknown>;
 }
 
+export interface VoiceCommandMatch {
+  id: string;
+  phrase: string;
+  slots: Record<string, string>;
+  score: number;
+}
+
 export interface DispatchOptions {
   /**
    * Speech gets dictation cleanup (spoken punctuation and numbers). Typed text
    * is kept literal, so `const api = 1;` stays code instead of becoming `API`.
    */
   source?: "voice" | "typed";
+  /**
+   * Resolve commands only. Unmatched text is ignored instead of becoming
+   * dictation or an assistant turn — for UIs that must never edit by accident.
+   */
+  commandsOnly?: boolean;
 }
 
 /** The slice of the voice client handed to commands. */

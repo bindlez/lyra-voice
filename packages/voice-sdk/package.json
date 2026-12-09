@@ -1,7 +1,17 @@
 {
   "name": "@lyra/voice",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "description": "Drop-in voice for apps: push-to-talk, wake word, command routing, code-aware dictation and streaming speech. Headless core + React UI.",
+  "author": "Lyra",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bindlez/lyra-voice.git",
+    "directory": "packages/voice-sdk"
+  },
+  "homepage": "https://github.com/bindlez/lyra-voice#readme",
+  "bugs": {
+    "url": "https://github.com/bindlez/lyra-voice/issues"
+  },
   "keywords": [
     "voice",
     "speech",
@@ -14,6 +24,9 @@
   ],
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "sideEffects": [
     "./dist/react/styles.css"
   ],
@@ -23,27 +36,35 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
-      "import": "./dist/react/index.js"
+      "import": "./dist/react/index.js",
+      "default": "./dist/react/index.js"
     },
     "./styles.css": "./dist/react/styles.css",
     "./testing": {
       "types": "./dist/testing/index.d.ts",
-      "import": "./dist/testing/index.js"
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
     }
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/postbuild.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build && npm test"
   },
   "peerDependencies": {
     "react": ">=18"

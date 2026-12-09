@@ -30,6 +30,7 @@ import type {
   RecognitionStatus,
   SynthesisAdapter,
   TurnResult,
+  VoiceCommandMatch,
   VoiceConfig,
   VoiceError,
   VoiceEventHandlers,
@@ -456,6 +457,24 @@ export class VoiceSession implements VoiceFacade {
   }
 
   /**
+   * Resolve text to the command the session would run right now, including the
+   * command's `when` gate. Pure: no events, no speech and no state changes, so a
+   * UI can show whether a command is available before it runs it.
+   */
+  match(text: string): VoiceCommandMatch | null {
+    const raw = text.trim();
+    if (!raw) return null;
+    const match = this.commands.match(
+      raw,
+      this.commandContext(raw),
+      this.config.commandThreshold ?? 0.72,
+    );
+    return match
+      ? { id: match.command.id, phrase: match.phrase, slots: match.slots, score: match.score }
+      : null;
+  }
+
+  /**
    * Route text through the exact same pipeline as speech. Perfect for the
    * "type a command" fallback, tests, and keyboard shortcuts.
    */
@@ -502,6 +521,16 @@ export class VoiceSession implements VoiceFacade {
         commandId: match.command.id,
         slots: match.slots,
         score: match.score,
+      };
+      this.emitter.emit("turn", { result });
+      return result;
+    }
+
+    if (options.commandsOnly) {
+      const result: TurnResult = {
+        kind: "ignored",
+        transcript: raw,
+        reason: "no matching command",
       };
       this.emitter.emit("turn", { result });
       return result;
