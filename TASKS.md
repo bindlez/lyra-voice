@@ -108,4 +108,5 @@ consumer. It is the command to run before a release commit.
       `https://lyra-aj0b28.freebuff.site` (HTTPS, 2026-12-09). The launch build is live;
       the page title, OG card, screenshots and meta tags were checked.
 - [x] Commit and push the launch content (`d437fd3`, 2026-12-09).
+- [ ] Make the GitHub repository public, or change every source link.
 - [ ] Publish `@lyra/voice@1.0.0` to npm (needs credentials).

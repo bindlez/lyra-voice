@@ -491,7 +491,7 @@ Lyra is built by [bindlez](https://github.com/bindlez). More work:
 - [ ] Publish `@lyra/voice@1.0.0` to npm.
 - [x] Build and deploy the final site. Confirm the live URL, HTTPS, `/og.png`,
       `/shots/hero.png` and the meta tags are live.
-- [ ] Check the social card with a link preview tool.
+- [x] Check the social card with a link preview tool (Microlink).
 - [x] Take the five playground screenshots (`apps/playground/public/shots`).
 - [ ] Record the 60-second demo.
 - [ ] Pre-load the models before recording.
