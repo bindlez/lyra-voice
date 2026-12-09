@@ -9,15 +9,13 @@ facts, and a launch checklist.
 
 ## 0. Read this before you post
 
-The live playground is public. Launch is not. Three things stand between this kit and a
-clean launch:
+The live playground is public and serves the new page, screenshots and social card.
+Two things still stand between this kit and a clean launch:
 
 1. `@lyra/voice@1.0.0` is not published to npm. The npm links below are ready, but they
    will 404 until you publish.
 2. The GitHub repository is private. Links to the source and the package metadata will
    not open for other people until you make it public or change the links.
-3. The launch content is not committed, and the live site does not serve the new social
-   card, screenshots or meta tags yet. The build is ready; the final deploy is pending.
 
 Do not claim user numbers, testimonials, benchmarks, or mobile certification. None of
 those exist for v1. The product is strong enough without invented proof.
@@ -487,11 +485,11 @@ Lyra is built by [bindlez](https://github.com/bindlez). More work:
 
 ### Before launch
 
-- [ ] Commit and push the launch content to `main` (owner approval).
-- [ ] Run `bun run release:check` on that commit.
+- [x] Commit and push the launch content to `main` (`d437fd3`).
+- [x] Run `bun run release:check` on the launch content.
 - [ ] Make the GitHub repository public, or change every source link.
 - [ ] Publish `@lyra/voice@1.0.0` to npm.
-- [ ] Build and deploy the final site. Confirm the live URL, HTTPS, `/og.png`,
+- [x] Build and deploy the final site. Confirm the live URL, HTTPS, `/og.png`,
       `/shots/hero.png` and the meta tags are live.
 - [ ] Check the social card with a link preview tool.
 - [x] Take the five playground screenshots (`apps/playground/public/shots`).

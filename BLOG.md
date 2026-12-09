@@ -1,5 +1,5 @@
-<!-- Launch note: publish this post only after @lyra/voice@1.0.0 is on npm, the
-     GitHub repository is public, and the live site serves the new social card and
+<!-- Launch note: publish this post only after @lyra/voice@1.0.0 is on npm and the
+     GitHub repository is public. The live site already serves the social card and
      screenshots. -->
 
 # The 80% of voice a microphone button misses
