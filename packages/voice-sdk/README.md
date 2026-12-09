@@ -21,6 +21,8 @@ dependencies.
 - [Accessibility](#accessibility)
 - [Browser support](#browser-support)
 - [Testing](#testing)
+- [See it](#see-it)
+- [License](#license)
 
 ## Install
 
@@ -923,7 +925,7 @@ function MyOrb() {
 | Synthesis | All modern browsers; voice lists vary by OS. |
 | VAD | Any browser with Web Audio + `getUserMedia`. |
 | React UI | React 18+. |
-| Build | ESM that runs in Node and bundles cleanly (Vite, Next, webpack). A CommonJS build is not included yet. |
+| Build | ESM that runs in Node and bundles cleanly (Vite, Next, webpack). A CommonJS build is not included. |
 
 Known limits: Whisper's first load is a model download and its accuracy is tied to the
 model you pick; Web Speech relies on the browser vendor and needs a network; iOS Safari
@@ -950,6 +952,13 @@ expect(synthesis.spoken).toEqual(["On it."]);
 
 Mocks expose `emit`, `fail`, `end`, `startCount`, `spoken`, `speaking`. Tests never need a
 microphone, DOM or network.
+
+## See it
+
+- [Live playground](https://lyra-aj0b28.freebuff.site)
+- [Launch post](https://github.com/bindlez/lyra-voice/blob/main/BLOG.md)
+- [How Lyra was built](https://github.com/bindlez/lyra-voice/blob/main/docs/creation.md)
+- [Source](https://github.com/bindlez/lyra-voice)
 
 ## License
 

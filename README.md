@@ -8,6 +8,8 @@ Most apps that "add voice" end up with a microphone button and a text box. Lyra 
 other 80%: the turn-taking, the fuzzy command matching, the spoken punctuation, the
 barge-in, the sentence-by-sentence speech while a model is still writing.
 
+![Lyra — drop-in voice for your app](apps/playground/public/og.png)
+
 ```ts
 import { createVoice } from "@lyra/voice";
 
@@ -25,6 +27,53 @@ voice.start();
 That's a working voice layer. Commands route before text is ever inserted, "go to line
 forty two" works, and anything unmatched becomes formatted dictation you can place
 wherever you like.
+
+**Live demo:** [lyra-aj0b28.freebuff.site](https://lyra-aj0b28.freebuff.site) ·
+**Launch post:** [BLOG.md](BLOG.md) · **How it was built:** [docs/creation.md](docs/creation.md)
+
+- [Why Lyra](#why-lyra)
+- [Who it is for](#who-it-is-for)
+- [What's inside](#whats-inside)
+- [The demo](#the-demo)
+- [How it compares](#how-it-compares)
+- [Install](#install)
+- [Two quickstarts](#two-quickstarts)
+- [The voice coder seam](#the-voice-coder-seam)
+- [Three levels of customization](#three-levels-of-customization)
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [FAQ](#faq)
+- [Development](#development)
+- [Deploy](#deploy)
+- [Status](#status)
+- [Project docs](#project-docs)
+
+## Why Lyra
+
+A microphone button is easy. The rest is not.
+
+A real voice turn has to decide when the user stopped talking, whether the words are a
+command or text, how to format “open paren”, whether a reply should interrupt the
+speaker, and what to do when the recogniser hears “run” instead of “run the code”. Lyra
+owns those decisions, so your app can own the product.
+
+Five rules shape the SDK:
+
+1. **Route before you dictate.** A command is not text with extra steps.
+2. **The turn is the unit.** Debounce finals, handle pauses, barge-in and echo.
+3. **Speech is part of the turn.** Stream replies by sentence and let commands stop them.
+4. **Keep the user in control.** Show what was heard, review before commit, keep a typed
+   path.
+5. **Local-first, not local-only.** On-device by default; adapters for hosted services.
+
+## Who it is for
+
+| You are building | Lyra gives you |
+| --- | --- |
+| A voice-first web app | Turn-taking, commands, dictation and speech in one layer. |
+| An AI coding tool | Review-first edits, a sandbox runner seam and a reusable voice coder. |
+| A hands-free dashboard | Hold, hands-free or wake mode, with live levels and mic diagnostics. |
+| An accessible interface | Spoken input and output, with events for a typed fallback. |
 
 ---
 
@@ -51,6 +100,10 @@ Live demo: **https://lyra-aj0b28.freebuff.site** — HTTPS, no account and no ke
 `apps/playground` is a coding playground driven entirely by voice: a real editor with
 syntax highlighting, a sandboxed runner, a console, and a live log of every turn and the
 command it matched.
+
+![The Lyra playground: workflow strip, code editor, and voice dock](apps/playground/public/shots/hero.png)
+
+*The playground: describe a change, review the draft, run the code.*
 
 ```bash
 bun install
@@ -93,6 +146,10 @@ its own build field, so a change never starts in a search box. Once a draft is s
 **Review changes** hands you to the review card, which stays the only place that keeps or
 discards it. The console sits under the editor, and microphone diagnostics fold into the
 bottom of the rail until they are needed.
+
+![The command palette with two matches for "run code"](apps/playground/public/shots/command-palette.png)
+
+*Ctrl K searches the same command registry the voice router uses.*
 
 ### Writing code by voice
 
@@ -189,6 +246,10 @@ Typed text is never rewritten. Switch to **Ask** (or say
 switch. The formatter preserves literal punctuation (`=`, `;`, quotes, brackets) as well
 as expanding spoken “equals”, “semicolon” and friends.
 
+![A build draft with its diff, check result, and Keep draft action](apps/playground/public/shots/review.png)
+
+*Nothing is kept until you choose Keep draft.*
+
 The **Engine** switch in the header chooses the recogniser: Whisper tiny (~40 MB),
 Whisper base (~90 MB, the default), or the browser's own (no download). The choice is
 remembered, and it takes effect immediately — even with the microphone open. The
@@ -208,11 +269,28 @@ details. No built-in download is over 500 MB.
 > downloads the model once (tens of MB); if it can't be fetched, switch the **Engine** to
 > Browser. Everything also works typed.
 
+![The workflow and editor at 390 pixels wide](apps/playground/public/shots/phone.png)
+
+*The same workflow at 390 px.*
+
+## How it compares
+
+| Approach | You still build | Trade-off |
+| --- | --- | --- |
+| Raw Web Speech API | Turn-taking, routing, dictation, speech, errors, browser differences | Full control, many edge cases |
+| A hosted voice platform | An account, keys, per-minute cost, vendor lock-in | Strong models, network required |
+| An in-house layer | All of the above, plus tests and maintenance | Fits the app exactly, costs more time |
+| **Lyra** | Your commands and your UI | One package, local-first defaults, adapters when you need them |
+
 ## Install
 
 ```bash
 npm install @lyra/voice
 ```
+
+<!-- Remove this note after npm publish. -->
+> Publish pending: the package is not on npm yet. Until it is, run the playground from
+> this repo (see [Development](#development)) or use the live demo.
 
 React is an optional peer (`>=18`). Import the stylesheet only if you use the React UI:
 
@@ -403,6 +481,9 @@ packages/voice-sdk/       the SDK: core, commands, dictation, adapters, React
   test/                   unit tests (matcher, dictation, session, editor, …)
 apps/playground/          the demo coding playground
 docs/recipes.md           provider wiring, custom UIs, editor bridges, the voice coder
+docs/creation.md          the design and build notes
+BLOG.md                   the launch post
+MARKETING.md              positioning, launch copy and press facts
 ```
 
 ## Development
@@ -424,16 +505,58 @@ context. There is no server, key or environment variable to configure, and the o
 models download at runtime. Root and subpath hosting, host settings and the pre-deploy
 check are in [`docs/deploy.md`](docs/deploy.md).
 
+## FAQ
+
+**Does Lyra record audio?** No. The SDK does not record or upload microphone audio. A
+recogniser you choose may have its own policy; the built-in Whisper path runs in the
+browser.
+
+**Does it work offline?** With Whisper, after the model has downloaded, yes. Web Speech
+and hosted adapters need a network.
+
+**Does it work in Firefox?** Yes with Whisper. Firefox does not support the Web Speech
+recognition API.
+
+**Do I need React?** No. The core is headless. React is an optional peer used only by
+`@lyra/voice/react`.
+
+**Can I use my own speech provider?** Yes. Recognition and synthesis are small
+interfaces; pass an adapter. [`docs/recipes.md`](docs/recipes.md) has starting points.
+
+**Is there a backend?** No. The SDK and the demo are static. There are no accounts, keys,
+telemetry or database.
+
+**Why is v1 ESM only?** Modern bundlers and Node 18+ handle ESM. A CommonJS build is not
+included.
+
+**How big are the models?** The SDK ships none. The demo downloads Whisper tiny (~40 MB)
+or base (~90 MB) and the local assistant (~275 MB) on first use.
+
+**Is it ready for production?** v1 is stable for the documented scope. Test your
+browsers, microphones and languages. Mobile hardening and a voice debugger are the main
+v1.1 priorities. Locale packs are future work.
+
+**Why a coding playground?** Code is the least forgiving test: exact offsets, destructive
+edits, a real run, and a clear reason to review before commit.
+
 ## Status
 
 `1.0.0`. The core, React layer, editor kit, context-aware voice-coder seam and demo are
-complete and tested. v1 ships ESM that loads in Node and in bundlers; a CommonJS build is
-not included. The package is publish-ready, but publishing needs credentials and a
-release decision. Voice input runs on-device with Whisper by default, with Web Speech as
-the fallback.
+complete and tested. The live demo is
+[lyra-aj0b28.freebuff.site](https://lyra-aj0b28.freebuff.site). v1 ships ESM that loads in
+Node and in bundlers; a CommonJS build is not included. The package is publish-ready, but
+it is not on npm yet. Voice input runs on-device with Whisper by default, with Web Speech
+as the fallback.
 
-Scope and quality gates: [`SPEC.md`](SPEC.md). Live task list: [`TASKS.md`](TASKS.md).
-Release notes: [`CHANGELOG.md`](CHANGELOG.md). See [`docs/recipes.md`](docs/recipes.md) for
-server-side STT/TTS if you need a larger model or every language.
+## Project docs
+
+- [Launch post](BLOG.md)
+- [How Lyra was built](docs/creation.md)
+- [Marketing kit](MARKETING.md)
+- [Product specification](SPEC.md)
+- [Task board](TASKS.md)
+- [Changelog](CHANGELOG.md)
+- [Recipes](docs/recipes.md)
+- [Deploy notes](docs/deploy.md)
 
 MIT licensed.
